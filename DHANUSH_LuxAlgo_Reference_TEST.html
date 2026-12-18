@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DHANUSH · LuxAlgo Reference TEST</title>
+<style>
+body{font-family:Arial;background:#101722;color:#eee;margin:0;padding:18px}
+h2{color:#55d6a5}
+.card{background:#1b2736;padding:16px;border-radius:12px;margin:14px 0}
+button{background:#19a77b;color:white;border:0;padding:12px 18px;border-radius:8px}
+input{margin:12px 0;color:white;max-width:100%}
+small{color:#aab7c5}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:8px;border-bottom:1px solid #394657;text-align:right}
+td:first-child,th:first-child{text-align:left}
+#result{overflow:auto}
+</style>
+</head>
+<body>
+<h2>DHANUSH — Local TEST</h2>
+<p>LuxAlgo SMC Reference · Backtest Workspace</p>
+
+<div class="card">
+<h3>1. Upload Market Data</h3>
+<p><small>Upload NIFTY OHLC CSV file</small></p>
+<input type="file" id="file" accept=".csv">
+<br>
+<button onclick="loadCSV()">LOAD CSV</button>
+</div>
+
+<div class="card">
+<h3>2. Data Status</h3>
+<p id="status">Waiting for CSV file...</p>
+<p id="count">Candles: 0</p>
+</div>
+
+<div class="card">
+<h3>3. CSV Preview</h3>
+<div id="result">No data loaded.</div>
+</div>
+
+<div class="card">
+<h3>4. Strategy Workspace</h3>
+<p>SMC Structure: Pending</p>
+<p>Fair Value Gap: Pending</p>
+<p>Trend Age Test: Pending</p>
+<p>Backtest: Pending</p>
+<small>Analysis only · No automatic orders</small>
+</div>
+
+<script>
+let candles=[];
+
+function loadCSV(){
+ const file=document.getElementById("file").files[0];
+ if(!file){alert("Please select a CSV file");return;}
+
+ const reader=new FileReader();
+ reader.onload=function(e){
+  const lines=e.target.result.trim().split(/\r?\n/);
+  if(lines.length<2){
+   document.getElementById("status").textContent="CSV is empty.";
+   return;
+  }
+
+  const headers=lines[0].split(",").map(x=>x.trim().toLowerCase());
+  const find=(names)=>headers.findIndex(h=>names.includes(h));
+
+  const oi=find(["open","o"]);
+  const hi=find(["high","h"]);
+  const li=find(["low","l"]);
+  const ci=find(["close","c"]);
+  const ti=find(["date","time","timestamp","datetime"]);
+
+  if([oi,hi,li,ci].some(x=>x<0)){
+   document.getElementById("status").textContent=
+    "CSV columns not recognized. Need Open, High, Low, Close.";
+   return;
+  }
+
+  candles=[];
+  for(let i=1;i<lines.length;i++){
+   const row=lines[i].split(",");
+   const c={
+    time:ti>=0?row[ti]:"",
+    open:Number(row[oi]),
+    high:Number(row[hi]),
+    low:Number(row[li]),
+    close:Number(row[ci])
+   };
+   if([c.open,c.high,c.low,c.close].every(Number.isFinite)
+      && c.high>=c.low){
+    candles.push(c);
+   }
+  }
+
+  document.getElementById("status").textContent=
+   candles.length?"CSV loaded successfully.":"No valid candles found.";
+  document.getElementById("count").textContent=
+   "Candles: "+candles.length;
+
+  let html="<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>";
+  candles.slice(0,20).forEach(c=>{
+   html+="<tr><td>"+c.time+"</td><td>"+c.open+"</td><td>"+c.high+
+   "</td><td>"+c.low+"</td><td>"+c.close+"</td></tr>";
+  });
+  html+="</table>";
+  document.getElementById("result").innerHTML=html;
+ };
+ reader.readAsText(file);
+}
+</script>
+</body>
+</html>
