@@ -80,7 +80,7 @@ td:first-child,th:first-child{text-align:left}
 <p id="btStatus">Waiting to run backtest.</p>
 <div id="btSummary">No backtest results yet.</div>
 <div id="btAge"></div>
-<p><small>Prototype rules: enter at FVG midpoint on first later retest; stop beyond the FVG edge; target 1R; only trades aligned with the latest confirmed BOS/CHoCH direction; one trade per FVG; close any open trade at that session's final candle. If stop and target are both touched in one candle, count the stop first. FVG + OB requires an already-confirmed same-direction OB overlapping the FVG. Analysis only · No automatic orders.</small></p>
+<p><small>V10 rules: enter at FVG midpoint on its first later same-session retest; stop beyond the FVG edge; target 1R; direction must still match the latest BOS/CHoCH confirmed before the entry candle; trend age is measured using completed candles before entry; one trade per FVG; one open position at a time; close any open trade at that session's final candle. On the entry candle, a stop touch is counted conservatively and a target is not awarded because OHLC cannot reveal the intrabar path. On later candles, if both stop and target are touched, stop wins. FVG + OB requires a same-direction overlapping OB confirmed before FVG formation and not invalidated by a close beyond its distal edge through entry. Analysis only · No automatic orders.</small></p>
 </div>
 
 <script>
@@ -408,7 +408,7 @@ function runBacktest(){
  const only=runOneBacktest(false), withOB=runOneBacktest(true);
  const a=tradeMetrics(only), b=tradeMetrics(withOB);
  const fmt=n=>Number.isFinite(n)?n.toFixed(2):"∞";
- document.getElementById("btStatus").textContent="Audited simulation complete · 5-minute candles · midpoint entry · one position at a time · RR 1:1.";
+ document.getElementById("btStatus").textContent="V10 simulation complete · 5-minute candles · midpoint entry · one position at a time · RR 1:1.";
  document.getElementById("btSummary").innerHTML=
   "<table><tr><th>Metric</th><th>FVG Only</th><th>FVG + OB</th></tr>"+
   "<tr><td>Trades</td><td>"+a.n+"</td><td>"+b.n+"</td></tr>"+
