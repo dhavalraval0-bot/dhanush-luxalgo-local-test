@@ -154,46 +154,72 @@ function calculateStructure(){
 }
 
 
+function sameSession(a,b){
+ return a.time.getFullYear()===b.time.getFullYear() &&
+  a.time.getMonth()===b.time.getMonth() &&
+  a.time.getDate()===b.time.getDate();
+}
+function fiveMinutesApart(a,b){
+ return b.time.getTime()-a.time.getTime()===5*60*1000;
+}
 function calculateZones(){
  const fvgs=[];
  for(let i=2;i<candles5.length;i++){
-  const a=candles5[i-2], c=candles5[i];
+  const a=candles5[i-2], b=candles5[i-1], c=candles5[i];
+  // FVG formation must use three consecutive 5-minute candles
+  // from the same trading date; never bridge an overnight/session gap.
+  if(!sameSession(a,b)||!sameSession(b,c)||
+     !fiveMinutesApart(a,b)||!fiveMinutesApart(b,c)) continue;
+  let zone=null;
   if(c.low>a.high){
-   const zone={type:"Bullish",low:a.high,high:c.low,index:i,time:c.time,mitigated:false};
-   for(let j=i+1;j<candles5.length;j++){if(candles5[j].low<=zone.high){zone.mitigated=true;zone.mitigatedAt=j;break;}}
-   fvgs.push(zone);
+   zone={type:"Bullish",low:a.high,high:c.low,index:i,time:c.time,mitigated:false};
   }else if(c.high<a.low){
-   const zone={type:"Bearish",low:c.high,high:a.low,index:i,time:c.time,mitigated:false};
-   for(let j=i+1;j<candles5.length;j++){if(candles5[j].high>=zone.low){zone.mitigated=true;zone.mitigatedAt=j;break;}}
+   zone={type:"Bearish",low:c.high,high:a.low,index:i,time:c.time,mitigated:false};
+  }
+  if(zone){
+   for(let j=i+1;j<candles5.length;j++){
+    if(zone.type==="Bullish" && candles5[j].low<=zone.high){
+     zone.mitigated=true;zone.mitigatedAt=j;break;
+    }
+    if(zone.type==="Bearish" && candles5[j].high>=zone.low){
+     zone.mitigated=true;zone.mitigatedAt=j;break;
+    }
+   }
    fvgs.push(zone);
   }
  }
  const active=fvgs.filter(z=>!z.mitigated);
  document.getElementById("fvgSummary").textContent=
-  "Total FVG: "+fvgs.length+" · Active: "+active.length+" · Mitigated: "+(fvgs.length-active.length);
+  "Total FVG: "+fvgs.length+" · Active: "+active.length+" · Mitigated: "+(fvgs.length-active.length)+" · Session gaps excluded";
  let fh="<table><tr><th>Formed</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Status</th></tr>";
  fvgs.slice(-30).reverse().forEach(z=>{
   fh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+(z.mitigated?"Mitigated":"Active")+"</td></tr>";
  });
  fh+="</table>";
- document.getElementById("fvgResult").innerHTML=fvgs.length?fh:"No three-candle FVG found.";
+ document.getElementById("fvgResult").innerHTML=fvgs.length?fh:"No valid same-session three-candle FVG found.";
 
+ // Candidate OBs: 12-bar breakout and last opposite candle, all within one session.
  const obs=[];
- for(let i=0;i<candles5.length;i++){
+ for(let i=12;i<candles5.length;i++){
   const c=candles5[i];
-  if(i<1) continue;
-  const prior=candles5.slice(Math.max(0,i-12),i);
+  const prior=candles5.slice(i-12,i);
+  if(prior.some(x=>!sameSession(x,c))) continue;
+  let continuous=true;
+  for(let k=1;k<prior.length;k++) if(!fiveMinutesApart(prior[k-1],prior[k])) continuous=false;
+  if(!continuous||!fiveMinutesApart(prior[prior.length-1],c)) continue;
   const priorHigh=Math.max(...prior.map(x=>x.high));
   const priorLow=Math.min(...prior.map(x=>x.low));
   if(c.close>priorHigh){
-   for(let j=i-1;j>=Math.max(0,i-10);j--){
+   for(let j=i-1;j>=Math.max(i-10,0);j--){
+    if(!sameSession(candles5[j],c)) break;
     if(candles5[j].close<candles5[j].open){
      obs.push({type:"Bullish",low:candles5[j].low,high:candles5[j].open,time:candles5[j].time,index:j,breakTime:c.time});
      break;
     }
    }
   }else if(c.close<priorLow){
-   for(let j=i-1;j>=Math.max(0,i-10);j--){
+   for(let j=i-1;j>=Math.max(i-10,0);j--){
+    if(!sameSession(candles5[j],c)) break;
     if(candles5[j].close>candles5[j].open){
      obs.push({type:"Bearish",low:candles5[j].open,high:candles5[j].high,time:candles5[j].time,index:j,breakTime:c.time});
      break;
@@ -202,15 +228,15 @@ function calculateZones(){
   }
  }
  const uniqueOB=obs.filter((z,i)=>obs.findIndex(x=>x.index===z.index&&x.type===z.type)===i);
- document.getElementById("obSummary").textContent="Candidate Order Blocks: "+uniqueOB.length+" · Method: last opposite candle before 12-bar range breakout";
+ document.getElementById("obSummary").textContent=
+  "Candidate Order Blocks: "+uniqueOB.length+" · Method: last opposite candle before 12-bar same-session breakout";
  let oh="<table><tr><th>Candle</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Break</th></tr>";
  uniqueOB.slice(-30).reverse().forEach(z=>{
   oh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+z.breakTime.toLocaleString()+"</td></tr>";
  });
  oh+="</table>";
- document.getElementById("obResult").innerHTML=uniqueOB.length?oh:"No candidate Order Block found.";
+ document.getElementById("obResult").innerHTML=uniqueOB.length?oh:"No same-session candidate Order Block found.";
 }
-
 async function loadCSV(){
  const files=[...document.getElementById("files").files];
  if(!files.length){
