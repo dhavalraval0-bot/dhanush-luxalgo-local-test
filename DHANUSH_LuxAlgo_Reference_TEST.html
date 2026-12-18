@@ -51,12 +51,21 @@ td:first-child,th:first-child{text-align:left}
 <div id="structureResult">No structure calculated.</div>
 </div>
 
+
 <div class="card">
-<h3>5. Next Modules</h3>
-<p>Fair Value Gap: Pending</p>
-<p>Order Blocks: Pending</p>
-<p>Trend Age Test: Pending</p>
-<p>Backtest: Pending</p>
+<h3>5. Fair Value Gaps · 5 Minute</h3>
+<p id="fvgSummary">Waiting for market data...</p>
+<div id="fvgResult">No FVG calculated.</div>
+</div>
+<div class="card">
+<h3>6. Order Blocks · 5 Minute</h3>
+<p id="obSummary">Waiting for market data...</p>
+<div id="obResult">No Order Blocks calculated.</div>
+</div>
+<div class="card">
+<h3>7. Next Modules</h3>
+<p>Trend Age Test: Next build step</p>
+<p>Backtest: After strategy rules are validated</p>
 <small>Analysis only · No automatic orders</small>
 </div>
 
@@ -141,6 +150,65 @@ function calculateStructure(){
  html+="</table>";
  document.getElementById("structureResult").innerHTML=
   events.length ? html : "No confirmed BOS / CHoCH found with current swing settings.";
+ calculateZones();
+}
+
+
+function calculateZones(){
+ const fvgs=[];
+ for(let i=2;i<candles5.length;i++){
+  const a=candles5[i-2], c=candles5[i];
+  if(c.low>a.high){
+   const zone={type:"Bullish",low:a.high,high:c.low,index:i,time:c.time,mitigated:false};
+   for(let j=i+1;j<candles5.length;j++){if(candles5[j].low<=zone.high){zone.mitigated=true;zone.mitigatedAt=j;break;}}
+   fvgs.push(zone);
+  }else if(c.high<a.low){
+   const zone={type:"Bearish",low:c.high,high:a.low,index:i,time:c.time,mitigated:false};
+   for(let j=i+1;j<candles5.length;j++){if(candles5[j].high>=zone.low){zone.mitigated=true;zone.mitigatedAt=j;break;}}
+   fvgs.push(zone);
+  }
+ }
+ const active=fvgs.filter(z=>!z.mitigated);
+ document.getElementById("fvgSummary").textContent=
+  "Total FVG: "+fvgs.length+" · Active: "+active.length+" · Mitigated: "+(fvgs.length-active.length);
+ let fh="<table><tr><th>Formed</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Status</th></tr>";
+ fvgs.slice(-30).reverse().forEach(z=>{
+  fh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+(z.mitigated?"Mitigated":"Active")+"</td></tr>";
+ });
+ fh+="</table>";
+ document.getElementById("fvgResult").innerHTML=fvgs.length?fh:"No three-candle FVG found.";
+
+ const obs=[];
+ for(let i=0;i<candles5.length;i++){
+  const c=candles5[i];
+  if(i<1) continue;
+  const prior=candles5.slice(Math.max(0,i-12),i);
+  const priorHigh=Math.max(...prior.map(x=>x.high));
+  const priorLow=Math.min(...prior.map(x=>x.low));
+  if(c.close>priorHigh){
+   for(let j=i-1;j>=Math.max(0,i-10);j--){
+    if(candles5[j].close<candles5[j].open){
+     obs.push({type:"Bullish",low:candles5[j].low,high:candles5[j].open,time:candles5[j].time,index:j,breakTime:c.time});
+     break;
+    }
+   }
+  }else if(c.close<priorLow){
+   for(let j=i-1;j>=Math.max(0,i-10);j--){
+    if(candles5[j].close>candles5[j].open){
+     obs.push({type:"Bearish",low:candles5[j].open,high:candles5[j].high,time:candles5[j].time,index:j,breakTime:c.time});
+     break;
+    }
+   }
+  }
+ }
+ const uniqueOB=obs.filter((z,i)=>obs.findIndex(x=>x.index===z.index&&x.type===z.type)===i);
+ document.getElementById("obSummary").textContent="Candidate Order Blocks: "+uniqueOB.length+" · Method: last opposite candle before 12-bar range breakout";
+ let oh="<table><tr><th>Candle</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Break</th></tr>";
+ uniqueOB.slice(-30).reverse().forEach(z=>{
+  oh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+z.breakTime.toLocaleString()+"</td></tr>";
+ });
+ oh+="</table>";
+ document.getElementById("obResult").innerHTML=uniqueOB.length?oh:"No candidate Order Block found.";
 }
 
 async function loadCSV(){
