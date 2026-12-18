@@ -63,15 +63,22 @@ td:first-child,th:first-child{text-align:left}
 <div id="obResult">No Order Blocks calculated.</div>
 </div>
 <div class="card">
-<h3>7. Next Modules</h3>
-<p>Trend Age Test: Next build step</p>
-<p>Backtest: After strategy rules are validated</p>
+<h3>7. Trend Age Test · 5 Minute</h3>
+<p id="trendAgeStatus">Waiting for market data...</p>
+<p id="currentTrendAge">Current trend: —</p>
+<p><small>Trend age = completed 5-minute candles after the latest confirmed BOS / CHoCH. Each new confirmed structure break resets the age.</small></p>
+<div id="trendAgeResult">No Trend Age analysis yet.</div>
+</div>
+<div class="card">
+<h3>8. Backtest</h3>
+<p>Backtest will be added after Trend Age and strategy rules are validated.</p>
 <small>Analysis only · No automatic orders</small>
 </div>
 
 <script>
 let candles1=[];
 let candles5=[];
+let structureEvents=[];
 
 function parseDate(row,headers){
  const get=(names)=>{
@@ -122,12 +129,12 @@ function calculateStructure(){
   const c=candles5[i];
   if(lastHigh && lastHigh.index!==brokenHigh && c.close>lastHigh.price){
    const type=trend===-1 ? "CHoCH" : "BOS";
-   events.push({type,direction:"Bullish",time:c.time,level:lastHigh.price,close:c.close});
+   events.push({type,direction:"Bullish",time:c.time,level:lastHigh.price,close:c.close,index:i});
    trend=1;
    brokenHigh=lastHigh.index;
   }else if(lastLow && lastLow.index!==brokenLow && c.close<lastLow.price){
    const type=trend===1 ? "CHoCH" : "BOS";
-   events.push({type,direction:"Bearish",time:c.time,level:lastLow.price,close:c.close});
+   events.push({type,direction:"Bearish",time:c.time,level:lastLow.price,close:c.close,index:i});
    trend=-1;
    brokenLow=lastLow.index;
   }
@@ -150,9 +157,58 @@ function calculateStructure(){
  html+="</table>";
  document.getElementById("structureResult").innerHTML=
   events.length ? html : "No confirmed BOS / CHoCH found with current swing settings.";
+ structureEvents=events;
+ calculateTrendAge();
  calculateZones();
 }
 
+function calculateTrendAge(){
+ const status=document.getElementById("trendAgeStatus");
+ const current=document.getElementById("currentTrendAge");
+ const result=document.getElementById("trendAgeResult");
+ if(!candles5.length || !structureEvents.length){
+  status.textContent="Not enough confirmed BOS / CHoCH events to calculate trend age.";
+  current.textContent="Current trend: —";
+  result.textContent="No trend-age distribution available.";
+  return;
+ }
+ let eventPointer=0;
+ let latestEvent=null;
+ const buckets=[
+  {label:"0–1 bars",min:0,max:1,count:0},
+  {label:"2–3 bars",min:2,max:3,count:0},
+  {label:"4–5 bars",min:4,max:5,count:0},
+  {label:"6–8 bars",min:6,max:8,count:0},
+  {label:"9+ bars",min:9,max:Infinity,count:0}
+ ];
+ let eligibleBars=0;
+ for(let i=0;i<candles5.length;i++){
+  while(eventPointer<structureEvents.length && structureEvents[eventPointer].index<=i){
+   latestEvent=structureEvents[eventPointer];
+   eventPointer++;
+  }
+  if(!latestEvent) continue;
+  const age=i-latestEvent.index;
+  const bucket=buckets.find(b=>age>=b.min && age<=b.max);
+  if(bucket) bucket.count++;
+  eligibleBars++;
+ }
+ const last=structureEvents[structureEvents.length-1];
+ const ageNow=(candles5.length-1)-last.index;
+ const direction=last.direction;
+ status.textContent="Trend Age calculation complete · 5-minute candles only.";
+ current.textContent="Current trend: "+direction+
+  " · Latest "+last.type+" at "+last.time.toLocaleString()+
+  " · Current age: "+ageNow+" completed 5-minute bars";
+ let html="<table><tr><th>Trend age</th><th>5m candles</th><th>Share</th></tr>";
+ buckets.forEach(b=>{
+  const pct=eligibleBars?(100*b.count/eligibleBars):0;
+  html+="<tr><td>"+b.label+"</td><td>"+b.count+
+   "</td><td>"+pct.toFixed(1)+"%</td></tr>";
+ });
+ html+="</table><p><small>Counts show how many historical 5-minute candles spent at each age since the most recent confirmed structure break in their trend leg. This is a diagnostic distribution, not a trading signal or backtest.</small></p>";
+ result.innerHTML=html;
+}
 
 function sameSession(a,b){
  return a.time.getFullYear()===b.time.getFullYear() &&
