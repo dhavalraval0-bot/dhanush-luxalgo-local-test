@@ -43,9 +43,18 @@ td:first-child,th:first-child{text-align:left}
 </div>
 
 <div class="card">
-<h3>4. Strategy Workspace</h3>
-<p>SMC Structure: Pending</p>
+<h3>4. SMC Structure · 5 Minute</h3>
+<p id="structureStatus">Waiting for market data...</p>
+<p id="swingCount">Swing Highs: 0 · Swing Lows: 0</p>
+<p id="breakCount">BOS: 0 · CHoCH: 0</p>
+<p><small>Confirmed swing method · 3 candles left + 3 candles right · Break confirmed by candle close</small></p>
+<div id="structureResult">No structure calculated.</div>
+</div>
+
+<div class="card">
+<h3>5. Next Modules</h3>
 <p>Fair Value Gap: Pending</p>
+<p>Order Blocks: Pending</p>
 <p>Trend Age Test: Pending</p>
 <p>Backtest: Pending</p>
 <small>Analysis only · No automatic orders</small>
@@ -75,6 +84,63 @@ function parseDate(row,headers){
   if(m) d=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);
  }
  return isNaN(d.getTime()) ? null : d;
+}
+
+function calculateStructure(){
+ const left=3, right=3;
+ const highs=[], lows=[], events=[];
+ let trend=0, lastHigh=null, lastLow=null;
+ let brokenHigh=-1, brokenLow=-1;
+
+ for(let i=left+right;i<candles5.length;i++){
+  const pivotIndex=i-right;
+  const pivot=candles5[pivotIndex];
+  let isHigh=true, isLow=true;
+  for(let j=pivotIndex-left;j<=pivotIndex+right;j++){
+   if(j===pivotIndex) continue;
+   if(candles5[j].high>=pivot.high) isHigh=false;
+   if(candles5[j].low<=pivot.low) isLow=false;
+  }
+  if(isHigh){
+   lastHigh={price:pivot.high,index:pivotIndex,time:pivot.time};
+   highs.push(lastHigh);
+  }
+  if(isLow){
+   lastLow={price:pivot.low,index:pivotIndex,time:pivot.time};
+   lows.push(lastLow);
+  }
+
+  const c=candles5[i];
+  if(lastHigh && lastHigh.index!==brokenHigh && c.close>lastHigh.price){
+   const type=trend===-1 ? "CHoCH" : "BOS";
+   events.push({type,direction:"Bullish",time:c.time,level:lastHigh.price,close:c.close});
+   trend=1;
+   brokenHigh=lastHigh.index;
+  }else if(lastLow && lastLow.index!==brokenLow && c.close<lastLow.price){
+   const type=trend===1 ? "CHoCH" : "BOS";
+   events.push({type,direction:"Bearish",time:c.time,level:lastLow.price,close:c.close});
+   trend=-1;
+   brokenLow=lastLow.index;
+  }
+ }
+
+ document.getElementById("structureStatus").textContent=
+  candles5.length ? "Structure calculation complete." : "Waiting for market data...";
+ document.getElementById("swingCount").textContent=
+  "Swing Highs: "+highs.length+" · Swing Lows: "+lows.length;
+ document.getElementById("breakCount").textContent=
+  "BOS: "+events.filter(e=>e.type==="BOS").length+
+  " · CHoCH: "+events.filter(e=>e.type==="CHoCH").length;
+
+ let html="<table><tr><th>Time</th><th>Type</th><th>Direction</th><th>Level</th><th>Close</th></tr>";
+ events.slice(-25).reverse().forEach(e=>{
+  html+="<tr><td>"+e.time.toLocaleString()+"</td><td>"+e.type+
+   "</td><td>"+e.direction+"</td><td>"+e.level.toFixed(2)+
+   "</td><td>"+e.close.toFixed(2)+"</td></tr>";
+ });
+ html+="</table>";
+ document.getElementById("structureResult").innerHTML=
+  events.length ? html : "No confirmed BOS / CHoCH found with current swing settings.";
 }
 
 async function loadCSV(){
@@ -161,6 +227,7 @@ async function loadCSV(){
   }
 
   candles5=[...groups.values()].sort((a,b)=>a.time-b.time);
+  calculateStructure();
 
   document.getElementById("status").textContent=
    candles5.length ? "CSV data processed successfully." : "No valid data found. Check CSV columns and date/time.";
