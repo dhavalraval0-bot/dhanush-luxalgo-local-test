@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DHANUSH · Local SMC TEST V8 · Aug–Nov 2026</title>
+<style>
+body{font-family:Arial;background:#101722;color:#eee;margin:0;padding:16px}
+h2{color:#55d6a5}
+.card{background:#1b2736;padding:16px;border-radius:12px;margin:14px 0}
+button{background:#19a77b;color:white;border:0;padding:12px 18px;border-radius:8px;border-radius:8px}
+input{margin:12px 0;color:white;max-width:100%}
+small{color:#aab7c5}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:8px;border-bottom:1px solid #394657;text-align:right}
+td:first-child,th:first-child{text-align:left}
+#result{overflow:auto}
+</style>
+</head>
+<body>
+<h2>DHANUSH — Local TEST V8</h2>
+<p>LuxAlgo SMC Reference · NIFTY Backtest Workspace · Data window: August–November 2026</p>
+
+<div class="card">
+<h3>1. Upload Market Data</h3>
+<p><small>Select all monthly NIFTY 1-minute CSV files</small></p>
+<input type="file" id="files" accept=".csv,text/csv" multiple>
+<br>
+<button onclick="loadCSV()">LOAD ALL CSV FILES</button>
+</div>
+
+<div class="card">
+<h3>2. Data Status</h3>
+<p id="status">Waiting for CSV files...</p>
+<p id="filecount">Files: 0</p>
+<p id="count">1-minute candles: 0</p>
+<p id="count5">5-minute candles: 0</p>
+<p id="dateRange">Date range: not checked</p>
+<p id="fileMonths">Monthly files: not checked</p>
+<p id="dateWarning"></p>
+</div>
+
+<div class="card">
+<h3>3. Five Minute CSV Preview</h3>
+<div id="result">No data loaded.</div>
+</div>
+
+<div class="card">
+<h3>4. SMC Structure · 5 Minute</h3>
+<p id="structureStatus">Waiting for market data...</p>
+<p id="swingCount">Swing Highs: 0 · Swing Lows: 0</p>
+<p id="breakCount">BOS: 0 · CHoCH: 0</p>
+<p><small>Confirmed swing method · 3 candles left + 3 candles right · Break confirmed by candle close</small></p>
+<div id="structureResult">No structure calculated.</div>
+</div>
+
+
+<div class="card">
+<h3>5. Fair Value Gaps · 5 Minute</h3>
+<p id="fvgSummary">Waiting for market data...</p>
+<div id="fvgResult">No FVG calculated.</div>
+</div>
+<div class="card">
+<h3>6. Order Blocks · 5 Minute</h3>
+<p id="obSummary">Waiting for market data...</p>
+<div id="obResult">No Order Blocks calculated.</div>
+</div>
+<div class="card">
+<h3>7. Trend Age Test · 5 Minute</h3>
+<p id="trendAgeStatus">Waiting for market data...</p>
+<p id="currentTrendAge">Current trend: —</p>
+<p><small>Trend age = completed 5-minute candles after the latest confirmed BOS / CHoCH. Each new confirmed structure break resets the age.</small></p>
+<div id="trendAgeResult">No Trend Age analysis yet.</div>
+</div>
+<div class="card">
+<h3>8. Backtest · Compare Both Methods</h3>
+<p><small>Same NIFTY 5-minute data, same FVG setups and same 1:1 risk/reward. Compare FVG Only against FVG + Order Block.</small></p>
+<button onclick="runBacktest()">RUN BOTH BACKTESTS</button>
+<p id="btStatus">Waiting to run backtest.</p>
+<div id="btSummary">No backtest results yet.</div>
+<div id="btAge"></div>
+<p><small>Prototype rules: enter at FVG midpoint on first later retest; stop beyond the FVG edge; target 1R; only trades aligned with the latest confirmed BOS/CHoCH direction; one trade per FVG; close any open trade at that session's final candle. If stop and target are both touched in one candle, count the stop first. FVG + OB requires an already-confirmed same-direction OB overlapping the FVG. Analysis only · No automatic orders.</small></p>
+</div>
+
+<script>
+let candles1=[];
+let candles5=[];
+let structureEvents=[];
+let fvgZones=[];
+let obZones=[];
+let dateRangeValid=false;
+
+function parseDate(row,headers){
+ const get=(names)=>{
+  let i=headers.findIndex(h=>names.includes(h));
+  return i>=0 ? String(row[i]||"").trim() : "";
+ };
+
+ let date=get(["date","trading_date"]);
+ let time=get(["time","timestamp","datetime","date_time"]);
+
+ if(date && time && !date.includes(":")){
+  time=date+" "+time;
+ }
+ if(!time) time=date;
+
+ let d=new Date(time);
+ if(isNaN(d.getTime())){
+  let m=time.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T]+(\d{1,2}):(\d{2})/);
+  if(m) d=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);
+ }
+ return isNaN(d.getTime()) ? null : d;
+}
+
+function calculateStructure(){
+ const left=3, right=3;
+ const highs=[], lows=[], events=[];
+ let trend=0, lastHigh=null, lastLow=null;
+ let brokenHigh=-1, brokenLow=-1;
+
+ for(let i=left+right;i<candles5.length;i++){
+  const pivotIndex=i-right;
+  const pivot=candles5[pivotIndex];
+  let isHigh=true, isLow=true;
+  for(let j=pivotIndex-left;j<=pivotIndex+right;j++){
+   if(j===pivotIndex) continue;
+   if(candles5[j].high>=pivot.high) isHigh=false;
+   if(candles5[j].low<=pivot.low) isLow=false;
+  }
+  if(isHigh){
+   lastHigh={price:pivot.high,index:pivotIndex,time:pivot.time};
+   highs.push(lastHigh);
+  }
+  if(isLow){
+   lastLow={price:pivot.low,index:pivotIndex,time:pivot.time};
+   lows.push(lastLow);
+  }
+
+  const c=candles5[i];
+  if(lastHigh && lastHigh.index!==brokenHigh && c.close>lastHigh.price){
+   const type=trend===-1 ? "CHoCH" : "BOS";
+   events.push({type,direction:"Bullish",time:c.time,level:lastHigh.price,close:c.close,index:i});
+   trend=1;
+   brokenHigh=lastHigh.index;
+  }else if(lastLow && lastLow.index!==brokenLow && c.close<lastLow.price){
+   const type=trend===1 ? "CHoCH" : "BOS";
+   events.push({type,direction:"Bearish",time:c.time,level:lastLow.price,close:c.close,index:i});
+   trend=-1;
+   brokenLow=lastLow.index;
+  }
+ }
+
+ document.getElementById("structureStatus").textContent=
+  candles5.length ? "Structure calculation complete." : "Waiting for market data...";
+ document.getElementById("swingCount").textContent=
+  "Swing Highs: "+highs.length+" · Swing Lows: "+lows.length;
+ document.getElementById("breakCount").textContent=
+  "BOS: "+events.filter(e=>e.type==="BOS").length+
+  " · CHoCH: "+events.filter(e=>e.type==="CHoCH").length;
+
+ let html="<table><tr><th>Time</th><th>Type</th><th>Direction</th><th>Level</th><th>Close</th></tr>";
+ events.slice(-25).reverse().forEach(e=>{
+  html+="<tr><td>"+e.time.toLocaleString()+"</td><td>"+e.type+
+   "</td><td>"+e.direction+"</td><td>"+e.level.toFixed(2)+
+   "</td><td>"+e.close.toFixed(2)+"</td></tr>";
+ });
+ html+="</table>";
+ document.getElementById("structureResult").innerHTML=
+  events.length ? html : "No confirmed BOS / CHoCH found with current swing settings.";
+ structureEvents=events;
+ calculateTrendAge();
+ calculateZones();
+}
+
+function calculateTrendAge(){
+ const status=document.getElementById("trendAgeStatus");
+ const current=document.getElementById("currentTrendAge");
+ const result=document.getElementById("trendAgeResult");
+ if(!candles5.length || !structureEvents.length){
+  status.textContent="Not enough confirmed BOS / CHoCH events to calculate trend age.";
+  current.textContent="Current trend: —";
+  result.textContent="No trend-age distribution available.";
+  return;
+ }
+ let eventPointer=0;
+ let latestEvent=null;
+ const buckets=[
+  {label:"0–1 bars",min:0,max:1,count:0},
+  {label:"2–3 bars",min:2,max:3,count:0},
+  {label:"4–5 bars",min:4,max:5,count:0},
+  {label:"6–8 bars",min:6,max:8,count:0},
+  {label:"9+ bars",min:9,max:Infinity,count:0}
+ ];
+ let eligibleBars=0;
+ for(let i=0;i<candles5.length;i++){
+  while(eventPointer<structureEvents.length && structureEvents[eventPointer].index<=i){
+   latestEvent=structureEvents[eventPointer];
+   eventPointer++;
+  }
+  if(!latestEvent) continue;
+  const age=i-latestEvent.index;
+  const bucket=buckets.find(b=>age>=b.min && age<=b.max);
+  if(bucket) bucket.count++;
+  eligibleBars++;
+ }
+ const last=structureEvents[structureEvents.length-1];
+ const ageNow=(candles5.length-1)-last.index;
+ const direction=last.direction;
+ status.textContent="Trend Age calculation complete · 5-minute candles only.";
+ current.textContent="Current trend: "+direction+
+  " · Latest "+last.type+" at "+last.time.toLocaleString()+
+  " · Current age: "+ageNow+" completed 5-minute bars";
+ let html="<table><tr><th>Trend age</th><th>5m candles</th><th>Share</th></tr>";
+ buckets.forEach(b=>{
+  const pct=eligibleBars?(100*b.count/eligibleBars):0;
+  html+="<tr><td>"+b.label+"</td><td>"+b.count+
+   "</td><td>"+pct.toFixed(1)+"%</td></tr>";
+ });
+ html+="</table><p><small>Counts show how many historical 5-minute candles spent at each age since the most recent confirmed structure break in their trend leg. This is a diagnostic distribution, not a trading signal or backtest.</small></p>";
+ result.innerHTML=html;
+}
+
+function sameSession(a,b){
+ return a.time.getFullYear()===b.time.getFullYear() &&
+  a.time.getMonth()===b.time.getMonth() &&
+  a.time.getDate()===b.time.getDate();
+}
+function fiveMinutesApart(a,b){
+ return b.time.getTime()-a.time.getTime()===5*60*1000;
+}
+function calculateZones(){
+ const fvgs=[];
+ for(let i=2;i<candles5.length;i++){
+  const a=candles5[i-2], b=candles5[i-1], c=candles5[i];
+  // FVG formation must use three consecutive 5-minute candles
+  // from the same trading date; never bridge an overnight/session gap.
+  if(!sameSession(a,b)||!sameSession(b,c)||
+     !fiveMinutesApart(a,b)||!fiveMinutesApart(b,c)) continue;
+  let zone=null;
+  if(c.low>a.high){
+   zone={type:"Bullish",low:a.high,high:c.low,index:i,time:c.time,mitigated:false};
+  }else if(c.high<a.low){
+   zone={type:"Bearish",low:c.high,high:a.low,index:i,time:c.time,mitigated:false};
+  }
+  if(zone){
+   for(let j=i+1;j<candles5.length;j++){
+    if(zone.type==="Bullish" && candles5[j].low<=zone.high){
+     zone.mitigated=true;zone.mitigatedAt=j;break;
+    }
+    if(zone.type==="Bearish" && candles5[j].high>=zone.low){
+     zone.mitigated=true;zone.mitigatedAt=j;break;
+    }
+   }
+   fvgs.push(zone);
+  }
+ }
+ const active=fvgs.filter(z=>!z.mitigated);
+ document.getElementById("fvgSummary").textContent=
+  "Total FVG: "+fvgs.length+" · Active: "+active.length+" · Mitigated: "+(fvgs.length-active.length)+" · Session gaps excluded";
+ let fh="<table><tr><th>Formed</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Status</th></tr>";
+ fvgs.slice(-30).reverse().forEach(z=>{
+  fh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+(z.mitigated?"Mitigated":"Active")+"</td></tr>";
+ });
+ fh+="</table>";
+ document.getElementById("fvgResult").innerHTML=fvgs.length?fh:"No valid same-session three-candle FVG found.";
+
+ // Candidate OBs: 12-bar breakout and last opposite candle, all within one session.
+ const obs=[];
+ for(let i=12;i<candles5.length;i++){
+  const c=candles5[i];
+  const prior=candles5.slice(i-12,i);
+  if(prior.some(x=>!sameSession(x,c))) continue;
+  let continuous=true;
+  for(let k=1;k<prior.length;k++) if(!fiveMinutesApart(prior[k-1],prior[k])) continuous=false;
+  if(!continuous||!fiveMinutesApart(prior[prior.length-1],c)) continue;
+  const priorHigh=Math.max(...prior.map(x=>x.high));
+  const priorLow=Math.min(...prior.map(x=>x.low));
+  if(c.close>priorHigh){
+   for(let j=i-1;j>=Math.max(i-10,0);j--){
+    if(!sameSession(candles5[j],c)) break;
+    if(candles5[j].close<candles5[j].open){
+     obs.push({type:"Bullish",low:candles5[j].low,high:candles5[j].open,time:candles5[j].time,index:j,breakIndex:i,breakTime:c.time});
+     break;
+    }
+   }
+  }else if(c.close<priorLow){
+   for(let j=i-1;j>=Math.max(i-10,0);j--){
+    if(!sameSession(candles5[j],c)) break;
+    if(candles5[j].close>candles5[j].open){
+     obs.push({type:"Bearish",low:candles5[j].open,high:candles5[j].high,time:candles5[j].time,index:j,breakIndex:i,breakTime:c.time});
+     break;
+    }
+   }
+  }
+ }
+ const uniqueOB=obs.filter((z,i)=>obs.findIndex(x=>x.index===z.index&&x.type===z.type)===i);
+ document.getElementById("obSummary").textContent=
+  "Candidate Order Blocks: "+uniqueOB.length+" · Method: last opposite candle before 12-bar same-session breakout";
+ let oh="<table><tr><th>Candle</th><th>Type</th><th>Zone Low</th><th>Zone High</th><th>Break</th></tr>";
+ uniqueOB.slice(-30).reverse().forEach(z=>{
+  oh+="<tr><td>"+z.time.toLocaleString()+"</td><td>"+z.type+"</td><td>"+z.low.toFixed(2)+"</td><td>"+z.high.toFixed(2)+"</td><td>"+z.breakTime.toLocaleString()+"</td></tr>";
+ });
+ oh+="</table>";
+ document.getElementById("obResult").innerHTML=uniqueOB.length?oh:"No same-session candidate Order Block found.";
+ fvgZones=fvgs;
+ obZones=uniqueOB;
+}
+
+function ageBucket(age){
+ if(age<=1) return "0–1 bars";
+ if(age<=3) return "2–3 bars";
+ if(age<=5) return "4–5 bars";
+ if(age<=8) return "6–8 bars";
+ return "9+ bars";
+}
+function latestEventAt(index){
+ let found=null;
+ for(const e of structureEvents){
+  if(e.index>index) break;
+  found=e;
+ }
+ return found;
+}
+function overlaps(a,b){
+ return Math.max(a.low,b.low)<=Math.min(a.high,b.high);
+}
+function runOneBacktest(requireOB){
+ const trades=[];
+ for(const z of fvgZones){
+  const trendEvent=latestEventAt(z.index);
+  if(!trendEvent || trendEvent.direction!==z.type) continue;
+  const age=z.index-trendEvent.index;
+  const matchingOB=obZones.some(o=>o.type===z.type && o.breakIndex<=z.index && overlaps(o,z));
+  if(requireOB && !matchingOB) continue;
+  let touch=-1;
+  for(let j=z.index+1;j<candles5.length;j++){
+   if(!sameSession(candles5[j-1],candles5[j])) break;
+   if(candles5[j].low<=z.high && candles5[j].high>=z.low){touch=j;break;}
+  }
+  if(touch<0) continue;
+  const entry=(z.low+z.high)/2;
+  const stop=z.type==="Bullish"?z.low-(Math.max(z.high-z.low,0.05)*0.05):z.high+(Math.max(z.high-z.low,0.05)*0.05);
+  const risk=Math.abs(entry-stop);
+  if(!Number.isFinite(risk)||risk<=0) continue;
+  const target=z.type==="Bullish"?entry+risk:entry-risk;
+  let exit=null, outcome="EOD", exitIndex=touch, pnl=0;
+  for(let j=touch;j<candles5.length;j++){
+   if(!sameSession(candles5[touch],candles5[j])) break;
+   const c=candles5[j];
+   const hitStop=z.type==="Bullish"?c.low<=stop:c.high>=stop;
+   const hitTarget=z.type==="Bullish"?c.high>=target:c.low<=target;
+   if(hitStop){exit=stop;outcome="SL";exitIndex=j;pnl=z.type==="Bullish"?exit-entry:entry-exit;break;}
+   if(hitTarget){exit=target;outcome="TP";exitIndex=j;pnl=z.type==="Bullish"?exit-entry:entry-exit;break;}
+   exitIndex=j;
+  }
+  if(exit===null){
+   const c=candles5[exitIndex];
+   exit=c.close;
+   pnl=z.type==="Bullish"?exit-entry:entry-exit;
+  }
+  trades.push({type:z.type,formed:z.time,entryTime:candles5[touch].time,exitTime:candles5[exitIndex].time,
+   entry,stop,target,exit,outcome,pnl,r:pnl/risk,age,ageGroup:ageBucket(age)});
+ }
+ return trades;
+}
+function tradeMetrics(trades){
+ const wins=trades.filter(t=>t.pnl>0);
+ const losses=trades.filter(t=>t.pnl<0);
+ const grossWin=wins.reduce((s,t)=>s+t.pnl,0);
+ const grossLoss=Math.abs(losses.reduce((s,t)=>s+t.pnl,0));
+ let equity=0,peak=0,maxDD=0;
+ for(const t of trades){equity+=t.r;peak=Math.max(peak,equity);maxDD=Math.max(maxDD,peak-equity);}
+ const days=new Set(trades.map(t=>t.entryTime.toDateString())).size;
+ return {n:trades.length,winrate:trades.length?100*wins.length/trades.length:0,
+  net:trades.reduce((s,t)=>s+t.pnl,0),pf:grossLoss?grossWin/grossLoss:(grossWin?Infinity:0),
+  dd:maxDD,perDay:days?trades.length/days:0};
+}
+function runBacktest(){
+ if(!dateRangeValid){
+  document.getElementById("btStatus").textContent="Backtest blocked: load the correct August–November 2026 CSV files first.";
+  return;
+ }
+ if(!candles5.length || !fvgZones.length){
+  document.getElementById("btStatus").textContent="Please load CSV files and confirm FVG data first.";
+  return;
+ }
+ const only=runOneBacktest(false);
+ const withOB=runOneBacktest(true);
+ const a=tradeMetrics(only), b=tradeMetrics(withOB);
+ const fmt=n=>Number.isFinite(n)?n.toFixed(2):"∞";
+ document.getElementById("btStatus").textContent="Backtest complete · 5-minute candles · RR 1:1 · same-session exits.";
+ document.getElementById("btSummary").innerHTML=
+  "<table><tr><th>Metric</th><th>FVG Only</th><th>FVG + OB</th></tr>"+
+  "<tr><td>Trades</td><td>"+a.n+"</td><td>"+b.n+"</td></tr>"+
+  "<tr><td>Win Rate</td><td>"+a.winrate.toFixed(1)+"%</td><td>"+b.winrate.toFixed(1)+"%</td></tr>"+
+  "<tr><td>Net Points</td><td>"+fmt(a.net)+"</td><td>"+fmt(b.net)+"</td></tr>"+
+  "<tr><td>Profit Factor</td><td>"+fmt(a.pf)+"</td><td>"+fmt(b.pf)+"</td></tr>"+
+  "<tr><td>Max Drawdown</td><td>"+fmt(a.dd)+" R</td><td>"+fmt(b.dd)+" R</td></tr>"+
+  "<tr><td>Trades / active day</td><td>"+fmt(a.perDay)+"</td><td>"+fmt(b.perDay)+"</td></tr></table>"+
+  "<p><small>FVG setups formed: "+fvgZones.length+" · Candidate OB zones: "+obZones.length+". These are historical simulation results, not a guarantee of live performance.</small></p>";
+ const groups=["0–1 bars","2–3 bars","4–5 bars","6–8 bars","9+ bars"];
+ let html="<h4>Trend Age breakdown · trade count / win rate</h4><table><tr><th>Trend age</th><th>FVG Only</th><th>FVG + OB</th></tr>";
+ for(const g of groups){
+  const x=only.filter(t=>t.ageGroup===g), y=withOB.filter(t=>t.ageGroup===g);
+  const mx=tradeMetrics(x), my=tradeMetrics(y);
+  html+="<tr><td>"+g+"</td><td>"+mx.n+" / "+mx.winrate.toFixed(1)+"%</td><td>"+my.n+" / "+my.winrate.toFixed(1)+"%</td></tr>";
+ }
+ html+="</table>";
+ document.getElementById("btAge").innerHTML=html;
+}
+
+async function loadCSV(){
+ const files=[...document.getElementById("files").files];
+ if(!files.length){
+  alert("Please select CSV files");
+  return;
+ }
+
+ candles1=[];
+ candles5=[];
+ dateRangeValid=false;
+ document.getElementById("status").textContent="Reading CSV files...";
+
+ try{
+  for(const file of files){
+   const content=await file.text();
+   const lines=content.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+   if(lines.length<2) continue;
+
+   const headers=lines[0].split(",").map(x=>x.trim().toLowerCase().replace(/^"|"$/g,""));
+   const find=names=>headers.findIndex(h=>names.includes(h));
+
+   const oi=find(["open","o"]);
+   const hi=find(["high","h"]);
+   const li=find(["low","l"]);
+   const ci=find(["close","c"]);
+   const vi=find(["volume","vol","v"]);
+
+   if([oi,hi,li,ci].some(x=>x<0)) continue;
+
+   for(let i=1;i<lines.length;i++){
+    const row=lines[i].split(",").map(x=>x.trim().replace(/^"|"$/g,""));
+    const d=parseDate(row,headers);
+    const c={
+     time:d,
+     open:Number(row[oi]),
+     high:Number(row[hi]),
+     low:Number(row[li]),
+     close:Number(row[ci]),
+     volume:vi>=0 ? Number(row[vi])||0 : 0
+    };
+    if(d && [c.open,c.high,c.low,c.close].every(Number.isFinite)
+       && c.high>=c.low){
+      candles1.push(c);
+     }
+   }
+  }
+
+  candles1.sort((a,b)=>a.time-b.time);
+
+  const unique=[];
+  const seen=new Set();
+  for(const c of candles1){
+   const key=c.time.getTime();
+   if(!seen.has(key)){
+    seen.add(key);
+    unique.push(c);
+   }
+  }
+  candles1=unique;
+
+  const groups=new Map();
+  for(const c of candles1){
+   const t=c.time;
+   const day=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();
+   const minute=t.getHours()*60+t.getMinutes();
+   const marketOpen=9*60+15;
+   const marketClose=15*60+30;
+   // NIFTY regular cash session only; exclude pre-open and after-hours rows.
+   if(minute<marketOpen || minute>=marketClose) continue;
+   // Anchor 5-minute bars to the 09:15 NSE session open, not midnight.
+   const bucket=marketOpen+Math.floor((minute-marketOpen)/5)*5;
+   const key=day+"-"+bucket;
+
+   if(!groups.has(key)){
+    groups.set(key,{
+     time:new Date(t.getFullYear(),t.getMonth(),t.getDate(),
+                   Math.floor(bucket/60),bucket%60),
+     open:c.open,high:c.high,low:c.low,close:c.close,
+     volume:c.volume
+    });
+   }else{
+    const g=groups.get(key);
+    g.high=Math.max(g.high,c.high);
+    g.low=Math.min(g.low,c.low);
+    g.close=c.close;
+    g.volume+=c.volume;
+   }
+  }
+
+  candles5=[...groups.values()].sort((a,b)=>a.time-b.time);
+  const firstDate=candles1.length ? candles1[0].time : null;
+  const lastDate=candles1.length ? candles1[candles1.length-1].time : null;
+  const expectedMonths=["2026-08","2026-09","2026-10","2026-11"];
+  const fileMonths=files.map(f=>{
+   const m=f.name.match(/2026[-_](0[1-9]|1[0-2])/);
+   return m ? "2026-"+m[1] : "unknown";
+  });
+  const uniqueMonths=[...new Set(fileMonths)].sort();
+  const correctFiles=files.length===4 && expectedMonths.every(m=>uniqueMonths.includes(m)) && uniqueMonths.length===4;
+  const correctRange=firstDate && lastDate &&
+   firstDate.getFullYear()===2026 && firstDate.getMonth()===7 &&
+   lastDate.getFullYear()===2026 && lastDate.getMonth()===10;
+  dateRangeValid=!!(correctFiles && correctRange);
+  document.getElementById("dateRange").textContent="Actual data range: "+
+   (firstDate?firstDate.toLocaleDateString():"none")+" to "+
+   (lastDate?lastDate.toLocaleDateString():"none");
+  document.getElementById("fileMonths").textContent="Selected files: "+files.map(f=>f.name).join(" · ");
+  document.getElementById("dateWarning").textContent=dateRangeValid ?
+   "Date validation passed · August–November 2026." :
+   "DATE CHECK FAILED · Expected exactly Aug, Sep, Oct and Nov 2026 files with data covering Aug–Nov. Backtest is locked.";
+  calculateStructure();
+
+  document.getElementById("status").textContent=
+   candles5.length ? (dateRangeValid ? "CSV data processed · date validation passed." : "CSV data processed, but date validation failed.") : "No valid data found. Check CSV columns and date/time.";
+  document.getElementById("filecount").textContent="Files selected: "+files.length;
+  document.getElementById("count").textContent="1-minute candles: "+candles1.length;
+  document.getElementById("count5").textContent="5-minute candles: "+candles5.length+" · NSE regular session 09:15–15:30";
+
+  let html="<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>";
+  candles5.slice(0,30).forEach(c=>{
+   html+="<tr><td>"+c.time.toLocaleString()+"</td><td>"+c.open+
+   "</td><td>"+c.high+"</td><td>"+c.low+"</td><td>"+c.close+"</td></tr>";
+  });
+  html+="</table>";
+  document.getElementById("result").innerHTML=
+   candles5.length ? html : "No candles to display.";
+  if(!dateRangeValid) document.getElementById("btStatus").textContent="Backtest locked until the correct Aug–Nov 2026 files are loaded.";
+
+ }catch(err){
+  document.getElementById("status").textContent="Error: "+err.message;
+ }
+}
+</script>
+</body>
+</html>
