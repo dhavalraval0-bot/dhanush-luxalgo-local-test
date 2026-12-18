@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DHANUSH · LuxAlgo Reference TEST</title>
+<title>DHANUSH · Local SMC TEST</title>
 <style>
-body{font-family:Arial;background:#101722;color:#eee;margin:0;padding:18px}
+body{font-family:Arial;background:#101722;color:#eee;margin:0;padding:16px}
 h2{color:#55d6a5}
 .card{background:#1b2736;padding:16px;border-radius:12px;margin:14px 0}
-button{background:#19a77b;color:white;border:0;padding:12px 18px;border-radius:8px}
+button{background:#19a77b;color:white;border:0;padding:12px 18px;border-radius:8px;border-radius:8px}
 input{margin:12px 0;color:white;max-width:100%}
 small{color:#aab7c5}
 table{width:100%;border-collapse:collapse;font-size:12px}
@@ -19,24 +19,26 @@ td:first-child,th:first-child{text-align:left}
 </head>
 <body>
 <h2>DHANUSH — Local TEST</h2>
-<p>LuxAlgo SMC Reference · Backtest Workspace</p>
+<p>LuxAlgo SMC Reference · NIFTY Backtest Workspace</p>
 
 <div class="card">
 <h3>1. Upload Market Data</h3>
-<p><small>Upload NIFTY OHLC CSV file</small></p>
-<input type="file" id="file" accept=".csv">
+<p><small>Select all monthly NIFTY 1-minute CSV files</small></p>
+<input type="file" id="files" accept=".csv,text/csv" multiple>
 <br>
-<button onclick="loadCSV()">LOAD CSV</button>
+<button onclick="loadCSV()">LOAD ALL CSV FILES</button>
 </div>
 
 <div class="card">
 <h3>2. Data Status</h3>
-<p id="status">Waiting for CSV file...</p>
-<p id="count">Candles: 0</p>
+<p id="status">Waiting for CSV files...</p>
+<p id="filecount">Files: 0</p>
+<p id="count">1-minute candles: 0</p>
+<p id="count5">5-minute candles: 0</p>
 </div>
 
 <div class="card">
-<h3>3. CSV Preview</h3>
+<h3>3. Five Minute CSV Preview</h3>
 <div id="result">No data loaded.</div>
 </div>
 
@@ -50,65 +52,134 @@ td:first-child,th:first-child{text-align:left}
 </div>
 
 <script>
-let candles=[];
+let candles1=[];
+let candles5=[];
 
-function loadCSV(){
- const file=document.getElementById("file").files[0];
- if(!file){alert("Please select a CSV file");return;}
+function parseDate(row,headers){
+ const get=(names)=>{
+  let i=headers.findIndex(h=>names.includes(h));
+  return i>=0 ? String(row[i]||"").trim() : "";
+ };
 
- const reader=new FileReader();
- reader.onload=function(e){
-  const lines=e.target.result.trim().split(/\r?\n/);
-  if(lines.length<2){
-   document.getElementById("status").textContent="CSV is empty.";
-   return;
-  }
+ let date=get(["date","trading_date"]);
+ let time=get(["time","timestamp","datetime","date_time"]);
 
-  const headers=lines[0].split(",").map(x=>x.trim().toLowerCase());
-  const find=(names)=>headers.findIndex(h=>names.includes(h));
+ if(date && time && !date.includes(":")){
+  time=date+" "+time;
+ }
+ if(!time) time=date;
 
-  const oi=find(["open","o"]);
-  const hi=find(["high","h"]);
-  const li=find(["low","l"]);
-  const ci=find(["close","c"]);
-  const ti=find(["date","time","timestamp","datetime"]);
+ let d=new Date(time);
+ if(isNaN(d.getTime())){
+  let m=time.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T]+(\d{1,2}):(\d{2})/);
+  if(m) d=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);
+ }
+ return isNaN(d.getTime()) ? null : d;
+}
 
-  if([oi,hi,li,ci].some(x=>x<0)){
-   document.getElementById("status").textContent=
-    "CSV columns not recognized. Need Open, High, Low, Close.";
-   return;
-  }
+async function loadCSV(){
+ const files=[...document.getElementById("files").files];
+ if(!files.length){
+  alert("Please select CSV files");
+  return;
+ }
 
-  candles=[];
-  for(let i=1;i<lines.length;i++){
-   const row=lines[i].split(",");
-   const c={
-    time:ti>=0?row[ti]:"",
-    open:Number(row[oi]),
-    high:Number(row[hi]),
-    low:Number(row[li]),
-    close:Number(row[ci])
-   };
-   if([c.open,c.high,c.low,c.close].every(Number.isFinite)
-      && c.high>=c.low){
-    candles.push(c);
+ candles1=[];
+ candles5=[];
+ document.getElementById("status").textContent="Reading CSV files...";
+
+ try{
+  for(const file of files){
+   const content=await file.text();
+   const lines=content.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+   if(lines.length<2) continue;
+
+   const headers=lines[0].split(",").map(x=>x.trim().toLowerCase().replace(/^"|"$/g,""));
+   const find=names=>headers.findIndex(h=>names.includes(h));
+
+   const oi=find(["open","o"]);
+   const hi=find(["high","h"]);
+   const li=find(["low","l"]);
+   const ci=find(["close","c"]);
+   const vi=find(["volume","vol","v"]);
+
+   if([oi,hi,li,ci].some(x=>x<0)) continue;
+
+   for(let i=1;i<lines.length;i++){
+    const row=lines[i].split(",").map(x=>x.trim().replace(/^"|"$/g,""));
+    const d=parseDate(row,headers);
+    const c={
+     time:d,
+     open:Number(row[oi]),
+     high:Number(row[hi]),
+     low:Number(row[li]),
+     close:Number(row[ci]),
+     volume:vi>=0 ? Number(row[vi])||0 : 0
+    };
+    if(d && [c.open,c.high,c.low,c.close].every(Number.isFinite)
+       && c.high>=c.low){
+      candles1.push(c);
+     }
    }
   }
 
+  candles1.sort((a,b)=>a.time-b.time);
+
+  const unique=[];
+  const seen=new Set();
+  for(const c of candles1){
+   const key=c.time.getTime();
+   if(!seen.has(key)){
+    seen.add(key);
+    unique.push(c);
+   }
+  }
+  candles1=unique;
+
+  const groups=new Map();
+  for(const c of candles1){
+   const t=c.time;
+   const day=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();
+   const minute=t.getHours()*60+t.getMinutes();
+   const bucket=Math.floor(minute/5)*5;
+   const key=day+"-"+bucket;
+
+   if(!groups.has(key)){
+    groups.set(key,{
+     time:new Date(t.getFullYear(),t.getMonth(),t.getDate(),
+                   Math.floor(bucket/60),bucket%60),
+     open:c.open,high:c.high,low:c.low,close:c.close,
+     volume:c.volume
+    });
+   }else{
+    const g=groups.get(key);
+    g.high=Math.max(g.high,c.high);
+    g.low=Math.min(g.low,c.low);
+    g.close=c.close;
+    g.volume+=c.volume;
+   }
+  }
+
+  candles5=[...groups.values()].sort((a,b)=>a.time-b.time);
+
   document.getElementById("status").textContent=
-   candles.length?"CSV loaded successfully.":"No valid candles found.";
-  document.getElementById("count").textContent=
-   "Candles: "+candles.length;
+   candles5.length ? "CSV data processed successfully." : "No valid data found. Check CSV columns and date/time.";
+  document.getElementById("filecount").textContent="Files selected: "+files.length;
+  document.getElementById("count").textContent="1-minute candles: "+candles1.length;
+  document.getElementById("count5").textContent="5-minute candles: "+candles5.length;
 
   let html="<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>";
-  candles.slice(0,20).forEach(c=>{
-   html+="<tr><td>"+c.time+"</td><td>"+c.open+"</td><td>"+c.high+
-   "</td><td>"+c.low+"</td><td>"+c.close+"</td></tr>";
+  candles5.slice(0,30).forEach(c=>{
+   html+="<tr><td>"+c.time.toLocaleString()+"</td><td>"+c.open+
+   "</td><td>"+c.high+"</td><td>"+c.low+"</td><td>"+c.close+"</td></tr>";
   });
   html+="</table>";
-  document.getElementById("result").innerHTML=html;
- };
- reader.readAsText(file);
+  document.getElementById("result").innerHTML=
+   candles5.length ? html : "No candles to display.";
+
+ }catch(err){
+  document.getElementById("status").textContent="Error: "+err.message;
+ }
 }
 </script>
 </body>
