@@ -90,7 +90,7 @@ let structureEvents=[];
 let fvgZones=[];
 let obZones=[];
 let dateRangeValid=false;
-let dataQuality={invalid:0,duplicates:0,incomplete5m:0,offMinute:0};
+let dataQuality={invalid:0,duplicates:0,incomplete5m:0,offMinute:0,missing5mGaps:0};
 
 function parseDate(row,headers){
  const get=(names)=>{
@@ -526,6 +526,12 @@ async function loadCSV(){
   candles5=allBuckets.filter(g=>g.count===5 &&
    g.lastMinute-(g.time.getHours()*60+g.time.getMinutes())===4)
    .sort((a,b)=>a.time-b.time);
+  for(let k=1;k<candles5.length;k++){
+   if(sameSession(candles5[k-1],candles5[k]) &&
+      candles5[k].time.getTime()-candles5[k-1].time.getTime()>5*60*1000){
+    dataQuality.missing5mGaps++;
+   }
+  }
   const firstDate=candles1.length ? candles1[0].time : null;
   const lastDate=candles1.length ? candles1[candles1.length-1].time : null;
   const expectedMonths=["2026-08","2026-09","2026-10","2026-11"];
@@ -538,12 +544,12 @@ async function loadCSV(){
   const correctRange=firstDate && lastDate &&
    firstDate.getFullYear()===2026 && firstDate.getMonth()===7 &&
    lastDate.getFullYear()===2026 && lastDate.getMonth()===10;
-  dateRangeValid=!!(correctFiles && correctRange && dataQuality.invalid===0 && dataQuality.duplicates===0 && dataQuality.offMinute===0 && dataQuality.incomplete5m===0);
+  dateRangeValid=!!(correctFiles && correctRange && dataQuality.invalid===0 && dataQuality.duplicates===0 && dataQuality.offMinute===0 && dataQuality.incomplete5m===0 && dataQuality.missing5mGaps===0);
   document.getElementById("dateRange").textContent="Actual data range: "+
    (firstDate?firstDate.toLocaleDateString():"none")+" to "+
    (lastDate?lastDate.toLocaleDateString():"none");
   document.getElementById("fileMonths").textContent="Selected files: "+files.map(f=>f.name).join(" · ");
-  document.getElementById("dataQuality").textContent="Data quality · Invalid OHLC/rows: "+dataQuality.invalid+" · Duplicate timestamps: "+dataQuality.duplicates+" · Off-minute timestamps: "+dataQuality.offMinute+" · Incomplete 5m buckets excluded: "+dataQuality.incomplete5m;
+  document.getElementById("dataQuality").textContent="Data quality · Invalid OHLC/rows: "+dataQuality.invalid+" · Duplicate timestamps: "+dataQuality.duplicates+" · Off-minute timestamps: "+dataQuality.offMinute+" · Incomplete 5m buckets excluded: "+dataQuality.incomplete5m+" · Missing 5m gaps: "+dataQuality.missing5mGaps;
   document.getElementById("dateWarning").textContent=dateRangeValid ?
    "Date validation passed · August–November 2026." :
    "DATA CHECK FAILED · Need exactly Aug–Nov files, valid OHLC, unique minute timestamps and complete 5-minute bars. Backtest is locked.";
