@@ -301,7 +301,12 @@ async function loadCSV(){
    const t=c.time;
    const day=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();
    const minute=t.getHours()*60+t.getMinutes();
-   const bucket=Math.floor(minute/5)*5;
+   const marketOpen=9*60+15;
+   const marketClose=15*60+30;
+   // NIFTY regular cash session only; exclude pre-open and after-hours rows.
+   if(minute<marketOpen || minute>=marketClose) continue;
+   // Anchor 5-minute bars to the 09:15 NSE session open, not midnight.
+   const bucket=marketOpen+Math.floor((minute-marketOpen)/5)*5;
    const key=day+"-"+bucket;
 
    if(!groups.has(key)){
@@ -327,7 +332,7 @@ async function loadCSV(){
    candles5.length ? "CSV data processed successfully." : "No valid data found. Check CSV columns and date/time.";
   document.getElementById("filecount").textContent="Files selected: "+files.length;
   document.getElementById("count").textContent="1-minute candles: "+candles1.length;
-  document.getElementById("count5").textContent="5-minute candles: "+candles5.length;
+  document.getElementById("count5").textContent="5-minute candles: "+candles5.length+" · NSE regular session 09:15–15:30";
 
   let html="<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>";
   candles5.slice(0,30).forEach(c=>{
