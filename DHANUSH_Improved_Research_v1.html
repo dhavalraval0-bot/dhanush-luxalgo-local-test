@@ -19,7 +19,7 @@ td:first-child,th:first-child{text-align:left}
 </head>
 <body>
 <h2>DHANUSH — Improved Research V1</h2><p><strong>SEPARATE EXPERIMENT · MAIN UNCHANGED · NO ORDERS</strong></p>
-<p>LuxAlgo SMC Reference · NIFTY Backtest Workspace · Data window: August–November 2026</p>
+<p>15m confirmed BOS/CHoCH trend · 5m FVG entry · NIFTY Backtest Workspace · Data window: August–November 2026</p>
 
 <div class="card">
 <h3>1. Upload Market Data</h3>
@@ -47,7 +47,7 @@ td:first-child,th:first-child{text-align:left}
 </div>
 
 <div class="card">
-<h3>4. SMC Structure · 5 Minute</h3>
+<h3>4. SMC Structure · 15 Minute</h3>
 <p id="structureStatus">Waiting for market data...</p>
 <p id="swingCount">Swing Highs: 0 · Swing Lows: 0</p>
 <p id="breakCount">BOS: 0 · CHoCH: 0</p>
@@ -67,25 +67,26 @@ td:first-child,th:first-child{text-align:left}
 <div id="obResult">No Order Blocks calculated.</div>
 </div>
 <div class="card">
-<h3>7. Trend Age Test · 5 Minute</h3>
+<h3>7. Trend Age Test · 15 Minute</h3>
 <p id="trendAgeStatus">Waiting for market data...</p>
 <p id="currentTrendAge">Current trend: —</p>
-<p><small>Trend age = completed 5-minute candles after the latest confirmed BOS / CHoCH. Each new confirmed structure break resets the age.</small></p>
+<p><small>Trend age = completed 15-minute candles after the latest confirmed BOS / CHoCH. Each new confirmed structure break resets the age.</small></p>
 <div id="trendAgeResult">No Trend Age analysis yet.</div>
 </div>
 <div class="card">
 <h3>8. Backtest · Compare Both Methods</h3>
-<p><small>Same NIFTY 5-minute data, same FVG setups and same 1:1 risk/reward. Compare FVG Only against FVG + Order Block.</small></p>
+<p><small>15-minute confirmed BOS/CHoCH trend + 5-minute FVG retest entry, same 1:1 risk/reward. Compare FVG Only against FVG + Order Block.</small></p>
 <label>Maximum Trend Age <select id="ageLimit"><option value="1">0–1 bars</option><option value="3">0–3 bars</option><option value="5" selected>0–5 bars</option><option value="8">0–8 bars</option><option value="99">All ages</option></select></label> <label>Estimated cost / trade (points) <input id="costPoints" type="number" min="0" step="0.5" value="3" style="width:72px"></label><br><button onclick="runBacktest()">RUN BOTH BACKTESTS</button>
 <p id="btStatus">Waiting to run backtest.</p>
 <div id="btSummary">No backtest results yet.</div>
 <div id="btAge"></div>
-<p><small>V10 rules: enter at FVG midpoint on its first later same-session retest; stop beyond the FVG edge; target 1R; direction must still match the latest BOS/CHoCH confirmed before the entry candle; trend age is measured using completed candles before entry; one trade per FVG; one open position at a time; close any open trade at that session's final candle. On the entry candle, a stop touch is counted conservatively and a target is not awarded because OHLC cannot reveal the intrabar path. On later candles, if both stop and target are touched, stop wins. FVG + OB requires a same-direction overlapping OB confirmed before FVG formation and not invalidated by a close beyond its distal edge strictly before the entry candle begins (entry-candle close is excluded to prevent look-ahead). Weekend rows are excluded. Analysis only · No automatic orders.</small></p>
+<p><small>V10 rules: enter at FVG midpoint on its first later same-session retest; stop beyond the FVG edge; target 1R; direction must still match the latest BOS/CHoCH confirmed before the entry candle; trend age is measured using completed 15-minute candles before the 5-minute entry candle; one trade per FVG; one open position at a time; close any open trade at that session's final candle. On the entry candle, a stop touch is counted conservatively and a target is not awarded because OHLC cannot reveal the intrabar path. On later candles, if both stop and target are touched, stop wins. FVG + OB requires a same-direction overlapping OB confirmed before FVG formation and not invalidated by a close beyond its distal edge strictly before the entry candle begins (entry-candle close is excluded to prevent look-ahead). Weekend rows are excluded. Analysis only · No automatic orders.</small></p>
 </div>
 
 <script>
 let candles1=[];
 let candles5=[];
+let candles15=[];
 let structureEvents=[];
 let fvgZones=[];
 let obZones=[];
@@ -114,112 +115,54 @@ function parseDate(row,headers){
  return isNaN(d.getTime()) ? null : d;
 }
 
+function build15mCandles(){
+ candles15=[];
+ for(let i=0;i+2<candles5.length;i+=3){
+  const a=candles5[i],b=candles5[i+1],c=candles5[i+2];
+  if(!sameSession(a,b)||!sameSession(b,c)||!fiveMinutesApart(a,b)||!fiveMinutesApart(b,c)) continue;
+  candles15.push({time:a.time,open:a.open,high:Math.max(a.high,b.high,c.high),low:Math.min(a.low,b.low,c.low),close:c.close,volume:(a.volume||0)+(b.volume||0)+(c.volume||0)});
+ }
+}
 function calculateStructure(){
- const left=3, right=3;
- const highs=[], lows=[], events=[];
- let trend=0, lastHigh=null, lastLow=null;
- let brokenHigh=-1, brokenLow=-1;
-
- for(let i=left+right;i<candles5.length;i++){
-  const pivotIndex=i-right;
-  const pivot=candles5[pivotIndex];
-  let isHigh=true, isLow=true;
-  for(let j=pivotIndex-left;j<=pivotIndex+right;j++){
-   if(j===pivotIndex) continue;
-   if(candles5[j].high>=pivot.high) isHigh=false;
-   if(candles5[j].low<=pivot.low) isLow=false;
-  }
-  if(isHigh){
-   lastHigh={price:pivot.high,index:pivotIndex,time:pivot.time};
-   highs.push(lastHigh);
-  }
-  if(isLow){
-   lastLow={price:pivot.low,index:pivotIndex,time:pivot.time};
-   lows.push(lastLow);
-  }
-
-  const c=candles5[i];
-  if(lastHigh && lastHigh.index!==brokenHigh && c.close>lastHigh.price){
-   const type=trend===-1 ? "CHoCH" : "BOS";
-   events.push({type,direction:"Bullish",time:c.time,level:lastHigh.price,close:c.close,index:i});
-   trend=1;
-   brokenHigh=lastHigh.index;
-  }else if(lastLow && lastLow.index!==brokenLow && c.close<lastLow.price){
-   const type=trend===1 ? "CHoCH" : "BOS";
-   events.push({type,direction:"Bearish",time:c.time,level:lastLow.price,close:c.close,index:i});
-   trend=-1;
-   brokenLow=lastLow.index;
+ build15mCandles();
+ const left=3,right=3,highs=[],lows=[],events=[];
+ let trend=0,lastHigh=null,lastLow=null,brokenHigh=-1,brokenLow=-1;
+ for(let i=left+right;i<candles15.length;i++){
+  const pivotIndex=i-right,pivot=candles15[pivotIndex];let isHigh=true,isLow=true;
+  for(let j=pivotIndex-left;j<=pivotIndex+right;j++){if(j===pivotIndex)continue;if(candles15[j].high>=pivot.high)isHigh=false;if(candles15[j].low<=pivot.low)isLow=false;}
+  if(isHigh){lastHigh={price:pivot.high,index:pivotIndex,time:pivot.time};highs.push(lastHigh);}
+  if(isLow){lastLow={price:pivot.low,index:pivotIndex,time:pivot.time};lows.push(lastLow);}
+  const c=candles15[i];
+  if(lastHigh&&lastHigh.index!==brokenHigh&&c.close>lastHigh.price){
+   const type=trend===-1?"CHoCH":"BOS";
+   events.push({type,direction:"Bullish",time:c.time,confirmedAt:new Date(c.time.getTime()+15*60*1000),level:lastHigh.price,close:c.close,index:i});trend=1;brokenHigh=lastHigh.index;
+  }else if(lastLow&&lastLow.index!==brokenLow&&c.close<lastLow.price){
+   const type=trend===1?"CHoCH":"BOS";
+   events.push({type,direction:"Bearish",time:c.time,confirmedAt:new Date(c.time.getTime()+15*60*1000),level:lastLow.price,close:c.close,index:i});trend=-1;brokenLow=lastLow.index;
   }
  }
-
- document.getElementById("structureStatus").textContent=
-  candles5.length ? "Structure calculation complete." : "Waiting for market data...";
- document.getElementById("swingCount").textContent=
-  "Swing Highs: "+highs.length+" · Swing Lows: "+lows.length;
- document.getElementById("breakCount").textContent=
-  "BOS: "+events.filter(e=>e.type==="BOS").length+
-  " · CHoCH: "+events.filter(e=>e.type==="CHoCH").length;
-
- let html="<table><tr><th>Time</th><th>Type</th><th>Direction</th><th>Level</th><th>Close</th></tr>";
- events.slice(-25).reverse().forEach(e=>{
-  html+="<tr><td>"+e.time.toLocaleString()+"</td><td>"+e.type+
-   "</td><td>"+e.direction+"</td><td>"+e.level.toFixed(2)+
-   "</td><td>"+e.close.toFixed(2)+"</td></tr>";
- });
- html+="</table>";
- document.getElementById("structureResult").innerHTML=
-  events.length ? html : "No confirmed BOS / CHoCH found with current swing settings.";
- structureEvents=events;
- calculateTrendAge();
- calculateZones();
+ document.getElementById("structureStatus").textContent=candles15.length?"15-minute structure calculation complete.":"Waiting for market data...";
+ document.getElementById("swingCount").textContent="15m Swing Highs: "+highs.length+" · Swing Lows: "+lows.length;
+ document.getElementById("breakCount").textContent="15m BOS: "+events.filter(e=>e.type==="BOS").length+" · CHoCH: "+events.filter(e=>e.type==="CHoCH").length;
+ let html="<table><tr><th>Time (15m)</th><th>Type</th><th>Direction</th><th>Level</th><th>Close</th></tr>";
+ events.slice(-25).reverse().forEach(e=>{html+="<tr><td>"+e.time.toLocaleString()+"</td><td>"+e.type+"</td><td>"+e.direction+"</td><td>"+e.level.toFixed(2)+"</td><td>"+e.close.toFixed(2)+"</td></tr>";});
+ html+="</table>";document.getElementById("structureResult").innerHTML=events.length?html:"No confirmed 15-minute BOS / CHoCH found with current swing settings.";
+ structureEvents=events;calculateTrendAge();calculateZones();
 }
 
 function calculateTrendAge(){
- const status=document.getElementById("trendAgeStatus");
- const current=document.getElementById("currentTrendAge");
- const result=document.getElementById("trendAgeResult");
- if(!candles5.length || !structureEvents.length){
-  status.textContent="Not enough confirmed BOS / CHoCH events to calculate trend age.";
-  current.textContent="Current trend: —";
-  result.textContent="No trend-age distribution available.";
-  return;
- }
- let eventPointer=0;
- let latestEvent=null;
- const buckets=[
-  {label:"0–1 bars",min:0,max:1,count:0},
-  {label:"2–3 bars",min:2,max:3,count:0},
-  {label:"4–5 bars",min:4,max:5,count:0},
-  {label:"6–8 bars",min:6,max:8,count:0},
-  {label:"9+ bars",min:9,max:Infinity,count:0}
- ];
+ const status=document.getElementById("trendAgeStatus"),current=document.getElementById("currentTrendAge"),result=document.getElementById("trendAgeResult");
+ if(!candles15.length||!structureEvents.length){status.textContent="Not enough confirmed 15-minute BOS / CHoCH events to calculate trend age.";current.textContent="Current trend: —";result.textContent="No trend-age distribution available.";return;}
+ let eventPointer=0,latestEvent=null;
+ const buckets=[{label:"0–1 bars",min:0,max:1,count:0},{label:"2–3 bars",min:2,max:3,count:0},{label:"4–5 bars",min:4,max:5,count:0},{label:"6–8 bars",min:6,max:8,count:0},{label:"9+ bars",min:9,max:Infinity,count:0}];
  let eligibleBars=0;
- for(let i=0;i<candles5.length;i++){
-  while(eventPointer<structureEvents.length && structureEvents[eventPointer].index<=i){
-   latestEvent=structureEvents[eventPointer];
-   eventPointer++;
-  }
-  if(!latestEvent) continue;
-  const age=i-latestEvent.index;
-  const bucket=buckets.find(b=>age>=b.min && age<=b.max);
-  if(bucket) bucket.count++;
-  eligibleBars++;
- }
- const last=structureEvents[structureEvents.length-1];
- const ageNow=(candles5.length-1)-last.index;
- const direction=last.direction;
- status.textContent="Trend Age calculation complete · 5-minute candles only.";
- current.textContent="Current trend: "+direction+
-  " · Latest "+last.type+" at "+last.time.toLocaleString()+
-  " · Current age: "+ageNow+" completed 5-minute bars";
- let html="<table><tr><th>Trend age</th><th>5m candles</th><th>Share</th></tr>";
- buckets.forEach(b=>{
-  const pct=eligibleBars?(100*b.count/eligibleBars):0;
-  html+="<tr><td>"+b.label+"</td><td>"+b.count+
-   "</td><td>"+pct.toFixed(1)+"%</td></tr>";
- });
- html+="</table><p><small>Counts show how many historical 5-minute candles spent at each age since the most recent confirmed structure break in their trend leg. This is a diagnostic distribution, not a trading signal or backtest.</small></p>";
- result.innerHTML=html;
+ for(let i=0;i<candles15.length;i++){while(eventPointer<structureEvents.length&&structureEvents[eventPointer].index<=i){latestEvent=structureEvents[eventPointer];eventPointer++;}if(!latestEvent)continue;const age=i-latestEvent.index;const bucket=buckets.find(x=>age>=x.min&&age<=x.max);if(bucket)bucket.count++;eligibleBars++;}
+ const last=structureEvents[structureEvents.length-1],ageNow=(candles15.length-1)-last.index;
+ status.textContent="Trend Age calculation complete · 15-minute candles only.";
+ current.textContent="Current trend: "+last.direction+" · Latest "+last.type+" confirmed at "+last.confirmedAt.toLocaleString()+" · Current age: "+ageNow+" completed 15-minute bars";
+ let html="<table><tr><th>Trend age</th><th>15m candles</th><th>Share</th></tr>";
+ buckets.forEach(x=>{const pct=eligibleBars?100*x.count/eligibleBars:0;html+="<tr><td>"+x.label+"</td><td>"+x.count+"</td><td>"+pct.toFixed(1)+"%</td></tr>";});
+ html+="</table><p><small>Counts show how many historical 15-minute candles spent at each age since the most recent confirmed 15-minute structure break. Diagnostic only, not a trading signal.</small></p>";result.innerHTML=html;
 }
 
 function sameSession(a,b){
@@ -315,13 +258,15 @@ function ageBucket(age){
  if(age<=8) return "6–8 bars";
  return "9+ bars";
 }
-function latestEventAt(index){
+function latestEventBefore(time){
  let found=null;
- for(const e of structureEvents){
-  if(e.index>index) break;
-  found=e;
- }
+ for(const e of structureEvents){if(e.confirmedAt>time)break;found=e;}
  return found;
+}
+function completed15mBarsSince(event,entryTime){
+ let count=0;
+ for(const c of candles15){const closeTime=new Date(c.time.getTime()+15*60*1000);if(closeTime>event.confirmedAt&&closeTime<=entryTime)count++;}
+ return count;
 }
 function overlaps(a,b){
  return Math.max(a.low,b.low)<=Math.min(a.high,b.high);
@@ -329,7 +274,8 @@ function overlaps(a,b){
 function runOneBacktest(requireOB,maxAge){
  const candidates=[];
  for(const z of fvgZones){
-  const formationEvent=latestEventAt(z.index);
+  const formationClose=new Date(z.time.getTime()+5*60*1000);
+  const formationEvent=latestEventBefore(formationClose);
   if(!formationEvent || formationEvent.direction!==z.type) continue;
   const entry=(z.low+z.high)/2;
   const stop=z.type==="Bullish" ? z.low-(Math.max(z.high-z.low,0.05)*0.05) : z.high+(Math.max(z.high-z.low,0.05)*0.05);
@@ -341,10 +287,11 @@ function runOneBacktest(requireOB,maxAge){
    if(candles5[j].low<=entry && candles5[j].high>=entry){touch=j;break;}
   }
   if(touch<0) continue;
-  // Use only structure confirmed before the entry candle starts.
-  const entryEvent=latestEventAt(touch-1);
+  // Use only 15m structure confirmed before the 5m entry candle starts.
+  const entryTime=candles5[touch].time;
+  const entryEvent=latestEventBefore(entryTime);
   if(!entryEvent || entryEvent.direction!==z.type) continue;
-  const age=Math.max(0,touch-entryEvent.index-1);
+  const age=completed15mBarsSince(entryEvent,entryTime);
   if(age>maxAge) continue;
   if(requireOB){
    const possible=obZones.filter(o=>o.type===z.type && o.breakIndex<=z.index && overlaps(o,z));
@@ -443,6 +390,7 @@ async function loadCSV(){
 
  candles1=[];
  candles5=[];
+ candles15=[];
  structureEvents=[];
  fvgZones=[];
  obZones=[];
@@ -574,7 +522,7 @@ async function loadCSV(){
    candles5.length ? (dateRangeValid ? "CSV data processed · date validation passed." : "CSV data processed, but date validation failed.") : "No valid data found. Check CSV columns and date/time.";
   document.getElementById("filecount").textContent="Files selected: "+files.length;
   document.getElementById("count").textContent="1-minute candles: "+candles1.length;
-  document.getElementById("count5").textContent="5-minute candles: "+candles5.length+" · NSE regular session 09:15–15:30";
+  document.getElementById("count5").textContent="5-minute candles: "+candles5.length+" · 15-minute candles: "+candles15.length+" · NSE regular session 09:15–15:30";
 
   let html="<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>";
   candles5.slice(0,30).forEach(c=>{
