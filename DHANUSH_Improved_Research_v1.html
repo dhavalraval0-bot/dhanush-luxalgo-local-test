@@ -76,7 +76,7 @@ td:first-child,th:first-child{text-align:left}
 <div class="card">
 <h3>8. Backtest · Compare Both Methods</h3>
 <p><small>Same NIFTY 5-minute data, same FVG setups and same 1:1 risk/reward. Compare FVG Only against FVG + Order Block.</small></p>
-<button onclick="runBacktest()">RUN BOTH BACKTESTS</button>
+<label>Maximum Trend Age <select id="ageLimit"><option value="1">0–1 bars</option><option value="3">0–3 bars</option><option value="5" selected>0–5 bars</option><option value="8">0–8 bars</option><option value="99">All ages</option></select></label> <label>Estimated cost / trade (points) <input id="costPoints" type="number" min="0" step="0.5" value="3" style="width:72px"></label><br><button onclick="runBacktest()">RUN BOTH BACKTESTS</button>
 <p id="btStatus">Waiting to run backtest.</p>
 <div id="btSummary">No backtest results yet.</div>
 <div id="btAge"></div>
@@ -326,7 +326,7 @@ function latestEventAt(index){
 function overlaps(a,b){
  return Math.max(a.low,b.low)<=Math.min(a.high,b.high);
 }
-function runOneBacktest(requireOB){
+function runOneBacktest(requireOB,maxAge){
  const candidates=[];
  for(const z of fvgZones){
   const formationEvent=latestEventAt(z.index);
@@ -345,6 +345,7 @@ function runOneBacktest(requireOB){
   const entryEvent=latestEventAt(touch-1);
   if(!entryEvent || entryEvent.direction!==z.type) continue;
   const age=Math.max(0,touch-entryEvent.index-1);
+  if(age>maxAge) continue;
   if(requireOB){
    const possible=obZones.filter(o=>o.type===z.type && o.breakIndex<=z.index && overlaps(o,z));
    const validOB=possible.some(o=>{
@@ -378,21 +379,22 @@ function runOneBacktest(requireOB){
   }
   if(exit===null) exit=candles5[exitIndex].close;
   const pnl=q.z.type==="Bullish"?exit-q.entry:q.entry-exit;
-  trades.push({type:q.z.type,formed:q.z.time,entryTime:candles5[q.touch].time,exitTime:candles5[exitIndex].time,entry:q.entry,stop:q.stop,target:q.target,exit,outcome,pnl,r:pnl/q.risk,age:q.age,ageGroup:ageBucket(q.age)});
+  trades.push({type:q.z.type,formed:q.z.time,entryTime:candles5[q.touch].time,exitTime:candles5[exitIndex].time,entry:q.entry,stop:q.stop,target:q.target,exit,outcome,pnl,r:pnl/q.risk,risk:q.risk,age:q.age,ageGroup:ageBucket(q.age)});
   lastExitIndex=exitIndex;
  }
  return trades;
 }
-function tradeMetrics(trades){
- const wins=trades.filter(t=>t.r>0);
- const losses=trades.filter(t=>t.r<0);
- const grossWinR=wins.reduce((s,t)=>s+t.r,0);
- const grossLossR=Math.abs(losses.reduce((s,t)=>s+t.r,0));
+function tradeMetrics(trades,costPoints){
+ const adjusted=trades.map(t=>({...t,netPnl:t.pnl-costPoints,netR:(t.pnl-costPoints)/t.risk}));
+ const wins=adjusted.filter(t=>t.netPnl>0);
+ const losses=adjusted.filter(t=>t.netPnl<0);
+ const grossWinR=wins.reduce((s,t)=>s+t.netR,0);
+ const grossLossR=Math.abs(losses.reduce((s,t)=>s+t.netR,0));
  let equity=0,peak=0,maxDD=0;
- for(const t of trades){equity+=t.r;peak=Math.max(peak,equity);maxDD=Math.max(maxDD,peak-equity);}
+ for(const t of adjusted){equity+=t.netR;peak=Math.max(peak,equity);maxDD=Math.max(maxDD,peak-equity);}
  const days=new Set(trades.map(t=>t.entryTime.toDateString())).size;
  return {n:trades.length,winrate:trades.length?100*wins.length/trades.length:0,
-  net:trades.reduce((s,t)=>s+t.pnl,0),netR:trades.reduce((s,t)=>s+t.r,0),
+  net:adjusted.reduce((s,t)=>s+t.netPnl,0),netR:adjusted.reduce((s,t)=>s+t.netR,0),
   pf:grossLossR?grossWinR/grossLossR:(grossWinR?Infinity:0),
   dd:maxDD,perDay:days?trades.length/days:0};
 }
@@ -405,8 +407,10 @@ function runBacktest(){
   document.getElementById("btStatus").textContent="Please load CSV files and confirm FVG data first.";
   return;
  }
- const only=runOneBacktest(false), withOB=runOneBacktest(true);
- const a=tradeMetrics(only), b=tradeMetrics(withOB);
+ const maxAge=Number(document.getElementById("ageLimit").value);
+ const costPoints=Math.max(0,Number(document.getElementById("costPoints").value)||0);
+ const only=runOneBacktest(false,maxAge), withOB=runOneBacktest(true,maxAge);
+ const a=tradeMetrics(only,costPoints), b=tradeMetrics(withOB,costPoints);
  const fmt=n=>Number.isFinite(n)?n.toFixed(2):"∞";
  document.getElementById("btStatus").textContent="Improved Research V1 simulation complete · weekends excluded · OB invalidation checked only before entry candle · midpoint entry · one position at a time · RR 1:1.";
  document.getElementById("btSummary").innerHTML=
@@ -418,12 +422,12 @@ function runBacktest(){
   "<tr><td>Profit Factor (R-based)</td><td>"+fmt(a.pf)+"</td><td>"+fmt(b.pf)+"</td></tr>"+
   "<tr><td>Max Drawdown</td><td>"+fmt(a.dd)+" R</td><td>"+fmt(b.dd)+" R</td></tr>"+
   "<tr><td>Trades / active day</td><td>"+fmt(a.perDay)+"</td><td>"+fmt(b.perDay)+"</td></tr></table>"+
-  "<p><small>FVG setups formed: "+fvgZones.length+" · Candidate OB zones: "+obZones.length+". One position at a time. No brokerage/slippage included. Historical simulation only.</small></p>";
+  "<p><small>FVG setups formed: "+fvgZones.length+" · Candidate OB zones: "+obZones.length+". Age limit: 0–"+maxAge+" bars. Estimated cost deducted: "+costPoints+" points per trade. One position at a time; multiple sequential trades per day are allowed. Historical simulation only.</small></p>";
  const groups=["0–1 bars","2–3 bars","4–5 bars","6–8 bars","9+ bars"];
  let html="<h4>Trend Age breakdown · trade count / win rate</h4><table><tr><th>Trend age</th><th>FVG Only</th><th>FVG + OB</th></tr>";
  for(const g of groups){
   const x=only.filter(t=>t.ageGroup===g), y=withOB.filter(t=>t.ageGroup===g);
-  const mx=tradeMetrics(x), my=tradeMetrics(y);
+  const mx=tradeMetrics(x,costPoints), my=tradeMetrics(y,costPoints);
   html+="<tr><td>"+g+"</td><td>"+mx.n+" / "+mx.winrate.toFixed(1)+"%</td><td>"+my.n+" / "+my.winrate.toFixed(1)+"%</td></tr>";
  }
  html+="</table>";
