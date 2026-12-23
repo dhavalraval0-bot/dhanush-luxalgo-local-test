@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DHANUSH · IFVG Retest RR 1:2 · Separate Test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#101722;color:#e8edf4;font:15px Arial,sans-serif}
+h1,h2{color:#65d9ad}h1{font-size:23px}.card{background:#1b2736;border:1px solid #344255;border-radius:12px;padding:16px;margin:14px 0}
+small,.muted{color:#aab7c5}button,select,input{padding:10px;border-radius:7px;border:1px solid #526277;background:#263548;color:#fff}
+button{background:#168b68;border:0;font-weight:bold;cursor:pointer}button:disabled{opacity:.5}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.metric{display:inline-block;background:#263548;padding:10px 14px;border-radius:8px;margin:5px}
+table{border-collapse:collapse;width:100%;font-size:12px;min-width:650px}th,td{padding:8px;border-bottom:1px solid #394657;text-align:right}th:first-child,td:first-child{text-align:left}
+.scroll{overflow:auto}.good{color:#65d9ad}.bad{color:#ff8e8e}
+</style></head>
+<body>
+<h1>DHANUSH — IFVG Retest · RR 1:2</h1>
+<p class="muted">SEPARATE RESEARCH TEST · NIFTY · MAIN UNCHANGED · ALERTS/ORDERS OFF</p>
+<div class="card">
+<h2>1. Load NIFTY 1-minute OHLC CSV</h2>
+<p class="muted">Upload one or more NIFTY 1-minute CSV files. Required columns: date/time (or timestamp), open, high, low, close. Volume is optional.</p>
+<div class="row"><input id="files" type="file" accept=".csv,text/csv" multiple><button id="run" onclick="runTest()">RUN IFVG RETEST TEST</button></div>
+<p id="status">Waiting for CSV files.</p><p id="dataInfo" class="muted">No data loaded.</p>
+</div>
+<div class="card"><h2>2. Locked test rules</h2>
+<ul>
+<li>15-minute confirmed BOS/CHoCH defines trend; swing confirmation uses 3 candles left + 3 right; break requires candle close.</li>
+<li>Only trade in the same direction as the latest confirmed 15-minute structure break; trend age must be 0–5 completed 15-minute bars.</li>
+<li>Build 5-minute FVGs from three consecutive same-session candles. A bullish FVG becomes bearish IFVG after a 5-minute close below its lower edge; a bearish FVG becomes bullish IFVG after a close above its upper edge.</li>
+<li>Use the first later retest of the inverted zone midpoint. Confirmation candle must close in the IFVG direction. Entry is the next 5-minute candle open.</li>
+<li>Stop is beyond the confirmation candle wick. Target is 2R. One open trade at a time; 1-minute candles manage exits; if SL and TP are both touched in one 1-minute candle, SL wins.</li>
+<li>Close any open trade at the same session's final available 1-minute close. Deduct 3 NIFTY points per trade as estimated costs.</li>
+</ul>
+<p class="muted">Historical analysis only. No auto-orders, no live alerts, no changes to DHANUSH MAIN. This is a test implementation, not a verified profitable strategy.</p>
+</div>
+<div class="card"><h2>3. Results</h2><div id="summary">Run the test after loading data.</div><div class="scroll" id="tradelog"></div></div>
+<script>
+let m1=[],m5=[],m15=[],events=[],trades=[];
+const COST=3, RR=2;
+function parseCSVLine(s){let a=[],v="",q=false;for(let i=0;i<s.length;i++){let c=s[i];if(c==='"'){if(q&&s[i+1]==='"'){v+='"';i++;}else q=!q;}else if(c===','&&!q){a.push(v.trim());v="";}else v+=c;}a.push(v.trim());return a;}
+function parseTime(date,time){
+ let raw=(date||"").trim(), tm=(time||"").trim();
+ if(tm && raw && !raw.includes(":")) raw+=" "+tm;
+ else if(!tm) raw=raw||"";
+ let d=new Date(raw);
+ if(isNaN(d.getTime())){let x=raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);if(x)d=new Date(+x[1],+x[2]-1,+x[3],+x[4],+x[5],+(x[6]||0));}
+ return isNaN(d.getTime())?null:d;
+}
+function dayKey(d){return d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate();}
+function sameDay(a,b){return dayKey(a.time)===dayKey(b.time);}
+function aggregate(src,mins){
+ const map=new Map(),open=9*60+15,close=15*60+30;
+ for(const c of src){let t=c.time,minute=t.getHours()*60+t.getMinutes();if(minute<open||minute>=close)continue;
+  let start=open+Math.floor((minute-open)/mins)*mins,key=dayKey(t)+"-"+start;
+  if(!map.has(key))map.set(key,{time:new Date(t.getFullYear(),t.getMonth(),t.getDate(),Math.floor(start/60),start%60),open:c.open,high:c.high,low:c.low,close:c.close,count:1,last:minute});
+  else{let b=map.get(key);b.high=Math.max(b.high,c.high);b.low=Math.min(b.low,c.low);b.close=c.close;b.count++;b.last=minute;}
+ }
+ return [...map.values()].filter(b=>b.count===mins&&b.last-(b.time.getHours()*60+b.time.getMinutes())===mins-1).sort((a,b)=>a.time-b.time);
+}
+function calcStructure(){
+ const left=3,right=3,ev=[];let hi=null,lo=null,trend=0,usedH=-1,usedL=-1;
+ for(let i=left+right;i<m15.length;i++){
+  let p=i-right,ph=m15[p],isH=true,isL=true;
+  for(let j=p-left;j<=p+right;j++){if(j===p)continue;if(m15[j].high>=ph.high)isH=false;if(m15[j].low<=ph.low)isL=false;}
+  if(isH)hi={price:ph.high,index:p};if(isL)lo={price:ph.low,index:p};
+  let c=m15[i],end=c.time.getTime()+15*60000;
+  if(hi&&hi.index!==usedH&&c.close>hi.price){ev.push({direction:"Bullish",type:trend===-1?"CHoCH":"BOS",index:i,confirmedAt:end});trend=1;usedH=hi.index;}
+  else if(lo&&lo.index!==usedL&&c.close<lo.price){ev.push({direction:"Bearish",type:trend===1?"CHoCH":"BOS",index:i,confirmedAt:end});trend=-1;usedL=lo.index;}
+ }
+ events=ev;
+}
+function latestStructure(entryTime){
+ let e=null;for(const x of events){if(x.confirmedAt<=entryTime.getTime())e=x;else break;}
+ if(!e)return null;
+ let completed=-1;for(let i=0;i<m15.length;i++)if(m15[i].time.getTime()+15*60000<=entryTime.getTime())completed=i;else break;
+ return {event:e,age:completed-e.index};
+}
+function detectIFVG(){
+ const zones=[];
+ for(let i=2;i<m5.length;i++){
+  let a=m5[i-2],b=m5[i-1],c=m5[i];
+  if(!sameDay(a,b)||!sameDay(b,c)||b.time-a.time!==5*60000||c.time-b.time!==5*60000)continue;
+  let z=null;
+  if(c.low>a.high)z={original:"Bullish FVG",direction:"Bearish",low:a.high,high:c.low,formed:i};
+  else if(c.high<a.low)z={original:"Bearish FVG",direction:"Bullish",low:c.high,high:a.low,formed:i};
+  if(!z)continue;
+  let inversion=-1;
+  for(let j=i+1;j<m5.length;j++){if(!sameDay(c,m5[j]))break;
+   if(z.direction==="Bearish"&&m5[j].close<z.low){inversion=j;break;}
+   if(z.direction==="Bullish"&&m5[j].close>z.high){inversion=j;break;}
+  }
+  if(inversion<0)continue;
+  z.inversion=inversion;z.mid=(z.low+z.high)/2;
+  // First midpoint retest that closes with the inverted-zone direction.
+  for(let j=inversion+1;j<m5.length;j++){
+   if(!sameDay(m5[inversion],m5[j]))break;
+   let q=m5[j],touch=q.low<=z.mid&&q.high>=z.mid;
+   let confirm=z.direction==="Bullish"?q.close>z.mid&&q.close>q.open:q.close<z.mid&&q.close<q.open;
+   if(touch&&confirm){z.confirm=j;z.entryIndex=j+1;break;}
+  }
+  if(z.confirm!==undefined&&z.entryIndex<m5.length&&sameDay(m5[z.confirm],m5[z.entryIndex]))zones.push(z);
+ }
+ return zones;
+}
+function executeTrade(z){
+ const ebar=m5[z.entryIndex],confirm=m5[z.confirm],entryTime=ebar.time;
+ const st=latestStructure(entryTime);
+ if(!st||st.event.direction!==z.direction||st.age<0||st.age>5)return null;
+ const entry=ebar.open,stop=z.direction==="Bullish"?confirm.low:confirm.high;
+ const risk=z.direction==="Bullish"?entry-stop:stop-entry;
+ if(!(risk>0))return null;
+ const target=z.direction==="Bullish"?entry+RR*risk:entry-RR*risk;
+ let exit=null,exitTime=null,outcome="SESSION CLOSE";
+ const day=dayKey(entryTime),bars=m1.filter(x=>dayKey(x.time)===day&&x.time>=entryTime);
+ if(!bars.length)return null;
+ for(const c of bars){
+  let sl=z.direction==="Bullish"?c.low<=stop:c.high>=stop;
+  let tp=z.direction==="Bullish"?c.high>=target:c.low<=target;
+  if(sl){exit=stop;exitTime=c.time;outcome="SL";break;}
+  if(tp){exit=target;exitTime=c.time;outcome="TP";break;}
+ }
+ if(exit===null){let last=bars[bars.length-1];exit=last.close;exitTime=last.time;}
+ let gross=z.direction==="Bullish"?exit-entry:entry-exit,net=gross-COST;
+ return {direction:z.direction,formed:m5[z.formed].time,inverted:m5[z.inversion].time,entryTime,exitTime,entry,stop,target,exit,outcome,gross,net,r:net/risk,trend:st.event.type,trendAge:st.age};
+}
+function metrics(ts){
+ let win=ts.filter(t=>t.net>0),loss=ts.filter(t=>t.net<0),gw=win.reduce((s,t)=>s+t.net,0),gl=Math.abs(loss.reduce((s,t)=>s+t.net,0));
+ let eq=0,peak=0,dd=0;for(const t of ts){eq+=t.net;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq);}
+ let days=new Set(ts.map(t=>dayKey(t.entryTime))).size;
+ return {n:ts.length,wr:ts.length?100*win.length/ts.length:0,net:ts.reduce((s,t)=>s+t.net,0),pf:gl?gw/gl:gw?Infinity:0,dd,perDay:days?ts.length/days:0};
+}
+async function runTest(){
+ const files=[...document.getElementById("files").files];if(!files.length){alert("Upload NIFTY 1-minute CSV files first.");return;}
+ document.getElementById("run").disabled=true;document.getElementById("status").textContent="Reading and validating CSV files...";
+ try{
+  let rows=[];
+  for(const f of files){let lines=(await f.text()).replace(/^\uFEFF/,"").trim().split(/\r?\n/);if(lines.length<2)continue;
+   let h=parseCSVLine(lines[0]).map(x=>x.toLowerCase().replace(/^"|"$/g,""));
+   let idx=names=>h.findIndex(x=>names.includes(x)),di=idx(["date","trading_date"]),ti=idx(["time","timestamp","datetime","date_time"]),oi=idx(["open","o"]),hi=idx(["high","h"]),li=idx(["low","l"]),ci=idx(["close","c"]);
+   if([oi,hi,li,ci].some(x=>x<0))throw new Error("CSV must contain Open, High, Low and Close columns.");
+   for(let k=1;k<lines.length;k++){let r=parseCSVLine(lines[k]),d=parseTime(di>=0?r[di]:"",ti>=0?r[ti]:"");let c={time:d,open:+r[oi],high:+r[hi],low:+r[li],close:+r[ci]};
+    if(d&&[c.open,c.high,c.low,c.close].every(Number.isFinite)&&c.high>=Math.max(c.open,c.close,c.low)&&c.low<=Math.min(c.open,c.close,c.high))rows.push(c);}
+  }
+  rows.sort((a,b)=>a.time-b.time);let seen=new Set();m1=rows.filter(c=>{let k=c.time.getTime();if(seen.has(k))return false;seen.add(k);return true;});
+  if(m1.length<100)throw new Error("Not enough valid 1-minute candles were found.");
+  m5=aggregate(m1,5);m15=aggregate(m1,15);if(m5.length<30||m15.length<20)throw new Error("Not enough complete 5-minute/15-minute candles after session validation.");
+  calcStructure();let zones=detectIFVG(),raw=zones.map(executeTrade).filter(Boolean).sort((a,b)=>a.entryTime-b.entryTime);
+  trades=[];let busyUntil=0;for(const t of raw){if(t.entryTime.getTime()<=busyUntil)continue;trades.push(t);busyUntil=t.exitTime.getTime();}
+  let x=metrics(trades),fmt=n=>Number.isFinite(n)?n.toFixed(2):"∞";
+  document.getElementById("status").innerHTML='<span class="good">Test completed.</span> '+m1.length.toLocaleString()+' valid 1m candles · '+m5.length+' complete 5m · '+m15.length+' complete 15m · '+events.length+' confirmed structure breaks.';
+  document.getElementById("dataInfo") .textContent="Files: "+files.map(f=>f.name).join(" · ")+" | Range: "+m1[0].time.toLocaleString()+" to "+m1[m1.length-1].time.toLocaleString()+" | IFVG candidates: "+zones.length;
+  document.getElementById("summary").innerHTML='<div class="metric">Trades: <b>'+x.n+'</b></div><div class="metric">Win rate: <b>'+x.wr.toFixed(1)+'%</b></div><div class="metric">Net points: <b>'+fmt(x.net)+'</b></div><div class="metric">Profit factor: <b>'+fmt(x.pf)+'</b></div><div class="metric">Max drawdown: <b>'+fmt(x.dd)+' pts</b></div><div class="metric">Trades/active day: <b>'+fmt(x.perDay)+'</b></div><p class="muted">Cost deducted: 3 points/trade · RR 1:2 · IFVG candidates after 15m structure + age filter: '+raw.length+' · Taken after one-position rule: '+trades.length+'.</p>';
+  let html=trades.length?'<table><tr><th>Entry time</th><th>Side</th><th>15m trend</th><th>Age</th><th>Entry</th><th>SL</th><th>Target</th><th>Exit</th><th>Result</th><th>Net pts</th></tr>':'<p>No trades passed all filters for this data range.</p>';
+  for(const t of trades)html+='<tr><td>'+t.entryTime.toLocaleString()+'</td><td>'+t.direction+'</td><td>'+t.trend+'</td><td>'+t.trendAge+'</td><td>'+t.entry.toFixed(2)+'</td><td>'+t.stop.toFixed(2)+'</td><td>'+t.target.toFixed(2)+'</td><td>'+t.exit.toFixed(2)+'</td><td>'+t.outcome+'</td><td>'+t.net.toFixed(2)+'</td></tr>';
+  document.getElementById("tradelog").innerHTML=html;
+ }catch(e){document.getElementById("status").innerHTML='<span class="bad">Test stopped: '+e.message+'</span>';document.getElementById("dataInfo").textContent="Check the CSV format and date/time columns.";}
+ finally{document.getElementById("run").disabled=false;}
+}
+</script></body></html>
